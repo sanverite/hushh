@@ -23,6 +23,7 @@ An offline chat app for phones. Phones running it connect to nearby phones over 
 - **Nearby**: the one open room everyone in range can read. Public, not private.
 - **People**: the list of others who are reachable, plus your Favourites.
 - **Direct Message**: a private encrypted 1:1 chat. The UI can just say "Message".
+- **Group**: a private encrypted chat of 3 to 64 people. Only the person who created it can add or remove people; anyone can leave.
 - **Favourite**: a starred person.
 - **Verified**: a person you confirmed in person by scanning their QR code. Shown with a ✓ shield badge.
 - **Nickname**: a person's display name. It isn't unique. When two people nearby share a Nickname, show a short tag after it, e.g. "Rahul#3f9a".
@@ -56,7 +57,8 @@ Draw every screen at **Android 360×800** and **iPhone 390×844**, in **dark and
   - **iPhone-only hint banner:** "Keep hushh open in crowds — iPhones relay less in the background".
 
 ### 3. People
-- Two sections:
+- Three sections:
+  - **Groups**: your Groups, each with its name, member count and an unread dot
   - **Nearby now**: people currently reachable
   - **Favourites**: starred people, shown "away" (greyed) when out of range
 - Each row shows the Nickname (with a tag if needed), the Verified badge, a Favourite star toggle, and reachable/away status. Tapping a row opens a Direct Message.
@@ -68,6 +70,13 @@ Draw every screen at **Android 360×800** and **iPhone 390×844**, in **dark and
 - Small lock text at the top of the thread: "Messages are end-to-end encrypted and auto-delete after 24 h".
 - **Message status:** pending (clock icon, "Will send when they're nearby"), delivered ✓ and read ✓✓.
 - States: a normal conversation; the other person is away, with a pending message; and an empty new chat.
+
+### 4b. Groups
+- **New Group:** from People, pick 2 or more people (any in People, verified or not), then name the Group. Show the count, e.g. "3 of 64".
+- **Group thread:** like a Direct Message thread. Each message shows the sender's Nickname (with a tag if needed). Status reads "Delivered to 3 of 5".
+- **Banner when any member is unverified:** "Not everyone here is verified" with a "See who" button.
+- **Group info:** the name, the member list (Verified badge, reachable/away), "Add people" and "Remove" (creator only), "Leave Group" (danger style), and the note: "People away for more than 6 hours miss messages sent meanwhile."
+- States: new empty Group, active conversation, and Group info as creator and as member.
 
 ### 5. Settings
 - **Nickname** (editable).
@@ -110,7 +119,7 @@ Draw every screen at **Android 360×800** and **iPhone 390×844**, in **dark and
 - Segmented picker
 - Empty states
 
-Use one accent colour; red is only for Panic Wipe and other danger elements.
+Use one accent colour; red is only for Panic Wipe and other danger elements (including Leave Group).
 
 ## Don't
 - Don't use bitchat's name, logo or look.

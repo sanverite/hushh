@@ -5,6 +5,8 @@
       "command": "figcraft-cli",
       "args": [
         "mcp",
+        "--automation-read-root",
+        "./design",
         "--automation-write-root",
         "./design"
       ],
