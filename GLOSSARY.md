@@ -36,6 +36,10 @@ _Avoid_: Public chat, broadcast, mesh chat, global chat
 An end-to-end encrypted conversation between exactly two Identities.
 _Avoid_: DM, private chat, PM
 
+**Group**:
+A private, end-to-end encrypted conversation among a fixed set of three or more Identities, whose membership only its creator changes.
+_Avoid_: Channel, room, group chat
+
 **Verified**:
 The state of an Identity whose owner you confirmed in person by scanning their QR code. Any other Identity is unverified.
 _Avoid_: Trusted, confirmed, authenticated
