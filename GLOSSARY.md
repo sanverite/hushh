@@ -49,3 +49,15 @@ _Avoid_: Trusted, confirmed, authenticated
 **Panic Wipe**:
 The single action that erases everything the app holds (messages, Identity, favourites and settings), leaving it indistinguishable from a fresh install.
 _Avoid_: Erase switch, kill switch, emergency wipe, reset
+
+## Mesh internals
+
+Words the code and tickets use; users never see them.
+
+**Link**:
+One live Bluetooth connection between this phone and a directly connected Peer. Two Peers may share two Links, one each way.
+_Avoid_: Connection, channel, socket
+
+**Relay**:
+Forwarding a packet that this phone neither sent nor is the recipient of.
+_Avoid_: Rebroadcast, repeat, forward (as a noun)
