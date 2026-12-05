@@ -1,6 +1,6 @@
 # Architecture
 
-hushh is being redesigned from requirements up (started 2026-12-04). The product and the constraints below are fixed. Every stack choice is re-derived from the requirements: ADR-0003 (Kotlin Multiplatform) and ADR-0004 (libsodium with own Noise XX) are under review until this document reconfirms or supersedes them.
+hushh was redesigned from requirements up (2026-12-04 to 2026-12-05). The product and the constraints below are fixed, and every stack choice is derived from the requirements. ADR-0003 (Kotlin Multiplatform) and ADR-0004 (libsodium with own Noise XX) were re-derived and reconfirmed on 2026-12-05.
 
 ## Constraints
 
@@ -88,20 +88,29 @@ Practical BLE throughput is roughly 5–20 KB/s per link. The normal case fits w
 
 ```mermaid
 flowchart TB
-    UI[UI] --> MSG[Messaging]
-    MSG -->|send broadcast / send to Peer| CORE
-    CORE -->|packet received, Peer reachable / gone, Peer count| MSG
-    ID[Identity] -->|verify signature| CORE
-    subgraph Mesh
-        CORE[Mesh core: shared, single-threaded]
-        CORE -->|advertise/scan, connect, write| RADIO{{radio seam}}
-        RADIO -->|Link up/down, bytes received, write size, tick now| CORE
-        RADIO --- IOS[CoreBluetooth adapter]
-        RADIO --- AND[Android BLE adapter]
+    UI[UI: Compose Multiplatform] -->|state, actions| MSG
+    subgraph Core[Core thread: shared Kotlin, single-threaded, time via tick]
+        MSG[Messaging] -->|send broadcast / send to Peer| CORE
+        CORE -->|packet received, Peer reachable / gone, Peer count| MSG
+        MSG -->|encrypt, decrypt, seal, open, Group changes| ID
+        ID -->|session ready / failed, verified, invite, Group state| MSG
+        ID[Identity] -->|sign, verify| CORE[Mesh core]
     end
+    CORE -->|advertise/scan, connect, write| RADIO{{radio seam}}
+    RADIO -->|Link up/down, bytes received, write size| CORE
+    RADIO --- IOS[CoreBluetooth adapter]
+    RADIO --- AND[Android BLE adapter]
+    MSG --> STORE[Sealed store]
+    ID --> STORE
+    STORE --> FILES[(app files)]
+    STORE --> KS{{keystore seam}}
+    KS --- KC[iOS Keychain adapter]
+    KS --- AK[Android Keystore adapter]
+    MSG --> NOTE{{notification seam}}
+    UI --> QR{{QR scanner seam}}
 ```
 
-Messaging, Identity and the UI are designed in #25–#28; only their edges to the Mesh are drawn here.
+Mesh, Identity and Messaging run on one core thread with no locks. Storage I/O runs on a background thread and its results come back to the core thread as events. Everything that differs per platform sits behind a seam with one adapter per OS.
 
 ## Flows
 
@@ -127,6 +136,26 @@ sequenceDiagram
     Note over M: no delivered receipt → outbox resends (Messaging, #26)
 ```
 
+### Panic Wipe
+
+```mermaid
+sequenceDiagram
+    participant U as UI
+    participant C as Core thread
+    participant K as Keystore
+    participant F as Files
+    U->>C: 2 s hold completes
+    C->>C: stop Mesh, drop Links; zero keys and clear all state in memory
+    C->>K: delete data key and every app Keychain/Keystore item
+    C->>U: cancel notifications, stop foreground service
+    U->>U: show first launch (target < 1 s from the hold)
+    C->>F: delete every file, preference and cache (in background)
+    F-->>C: done
+    C->>C: only now may a new Identity be created
+```
+
+Once the data key is gone, every file is unreadable, so the UI does not wait for the files to be deleted (NFR-7, NFR-1). If the app is killed before deletion finishes, the next launch finds files but no data key and finishes the wipe silently (FR-10).
+
 ## Data model
 
 ### Mesh
@@ -150,6 +179,63 @@ All Mesh state is held in memory only. It is lost when the app is killed and reb
 
 **Storage** (phase 5) does not apply to the Mesh: nothing is persisted, so engine, partitioning and transactions have no requirement to serve. Replication between phones is the catch-up store's anti-entropy exchange, and it is eventually consistent: a Peer converges on the broadcasts its neighbours hold within one 15 s round of meeting them.
 
+### Identity and crypto
+
+The key shapes are fixed by bitchat's wire format (C-2, checked against bitchat iOS 6ef4a26, 2026-12-04): an Identity is an X25519 Noise static key pair plus an Ed25519 signing key pair, and both public keys travel in every announce.
+
+| Entity | Fields | Lifetime | Access pattern it serves |
+|---|---|---|---|
+| Own Identity | Noise static key pair, Ed25519 key pair, Nickname | Created on first launch, kept until Panic Wipe. No backup, export, device linking or rotation | Sign announces and broadcasts; run Noise handshakes; build the QR code (FR-1, FR-7) |
+| Known Identity | fingerprint, Noise public key, Ed25519 public key (pinned), last Nickname, verified (and when) | Persisted while it is a Favourite, Verified, blocked, a Group member or has stored messages; otherwise only in the Mesh's Peer table | Look up keys for a Direct Message or Group invite; show Verified; reject a changed signing key (FR-4, FR-7, FR-14) |
+| Noise session | fingerprint, handshake state or the two transport cipher states, established at, message counters | Memory only. Started lazily on the first Direct Message or Group invite, renegotiated after 24 h, lost on app exit | Encrypt and decrypt Direct Messages, receipts, Group invites and key updates (FR-4, FR-14) |
+| Group | group ID (16 bytes), name, creator fingerprint, admin fingerprints, roster (fingerprint, Ed25519 key, Nickname; ≤ 64), epoch, current key (32 bytes) | Persisted until the user leaves, is removed, or Panic Wipe | Seal and open Group messages; verify a state update's signer; warn while any member is unverified (FR-14) |
+
+- **Fingerprint**: SHA-256 of the Noise static public key, 32 bytes. It is the key of every stored record that points at an Identity (favourite, verified, block, Group member, outbox entry). The 8-byte Peer ID (its first 8 bytes) exists only on the wire and in the Mesh's Peer table, because 64 bits can collide or be forged in an announce (NFR-1).
+- **Pinning**: a Known Identity's Ed25519 key is pinned with its fingerprint. A later announce for the same fingerprint with a different signing key is rejected, never overwritten.
+- **Group admins**: hushh only ever creates Groups in which the creator is the sole admin (FR-14). For Groups created by bitchat it stores the admin list and accepts state updates signed by any listed admin, so co-admin changes made in bitchat still reach hushh members (NFR-4). Crew Mode and Nostr routing fields are ignored.
+- **Epochs**: only the current Group key is kept. Messages sealed under an older epoch are dropped. A member who sees a newer epoch than the one it holds sends bitchat's key-sync request to an admin. Forward secrecy wins over completeness, which FR-14 already accepts ("members away longer miss them").
+
+**Storage** (NFR-1, NFR-7, FR-13; within NFR-6). Android 8's Keystore cannot hold Ed25519 or X25519 keys, and the iOS Secure Enclave holds only P-256, so the keys cannot stay inside platform hardware:
+
+- **Wrapping key**: one random 256-bit key held by the Android Keystore or the iOS Keychain encrypts the own Identity's private keys and every Group key at rest. These are decrypted into memory at launch.
+- **Accessibility**: usable after first unlock since boot, on this device only (`kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly` on iOS; no user-authentication requirement on Android), and never included in iCloud or Android backups. Relaying and receiving with the screen off need the keys while the phone is locked (FR-13). Panic Wipe covers a seized phone that is still powered on.
+- **Erase**: Panic Wipe deletes the wrapping key first, which makes everything it encrypted unreadable at once, and then deletes the files (a requirement on #27). On every launch where the app has no data of its own, hushh first deletes all its leftover Keychain items, because iOS keeps them across uninstalls (FR-10).
+- **Atomicity**: a Group's state (key, epoch, roster, admins) is one record, replaced whole in one transaction. The first-launch Identity is one record; if it is missing or incomplete at launch, it is regenerated (DDIA 7).
+- Replication and partitioning do not apply: there is no backup (one phone holds its Identity) and there are at most 64 Groups.
+
+### Messaging
+
+| Entity | Fields | Lifetime | Access pattern it serves |
+|---|---|---|---|
+| Nearby post | packet ID, sender fingerprint (Peer ID if the sender is not yet known), Nickname, text, received at | Memory only: the last 1,000 posts or 6 h, whichever is smaller | Show Nearby; hide posts from blocked Identities (FR-3, FR-8) |
+| Conversation | fingerprint (Direct Message) or group ID (Group), last activity, unread count | Stored while it holds a message, a pending invite or an outbox entry | The chats list, newest first |
+| Message | message ID (bitchat's UUID string), conversation, sender fingerprint, outgoing or incoming, text, sent at, status (pending, delivered, read; outgoing only), expires at | Stored until it expires (FR-9) | Show a conversation in order; update status by message ID; drop duplicates by message ID (FR-4, FR-14) |
+| Outbox entry | message ID or (group ID, epoch), recipient fingerprint, attempts, next attempt at | Direct Message: until its delivered receipt arrives or it expires. Group state: until a newer state replaces it, the member sends a Group message at that epoch, or the auto-delete period passes | Resend when the recipient is reachable or a session becomes ready (FR-4, FR-14) |
+| Favourite | fingerprint, added at | Until removed or Panic Wipe | People: "nearby now" and "Favourites" (FR-6) |
+| Block | fingerprint | Until removed or Panic Wipe | Drop Direct Messages and invites, hide Nearby posts (FR-8) |
+
+- **Message text limit**: 255 UTF-8 bytes in every composer. bitchat's Direct Message TLV has a one-byte length (bitchat iOS `PrivateMessagePacket`), and one limit everywhere keeps every text packet inside the 512 B block the capacity estimate assumes. That is about 255 English or about 85 Hindi characters; the composer shows the bytes left (FR-4, FR-12, NFR-4).
+- The outbox stores no ciphertext: it points at a stored message or at a Group state, and each attempt asks Identity to encrypt it again under whatever session is current.
+- Nearby is never stored (FR-3). The Mesh's catch-up store already repairs gaps.
+
+### Device storage
+
+One store holds everything that survives a restart: the own Identity, Known Identities, Favourites, Blocks, Groups and pending invites, conversations, messages, the outbox and settings. At ≈ 3.5 MB (Capacity estimates) it is loaded whole into memory at launch and written back record by record (NFR-6, NFR-7).
+
+| File | Holds | Written |
+|---|---|---|
+| `identity` | own Identity, Nickname | First launch, Nickname change |
+| `people` | Known Identities, Favourites, Blocks | On change |
+| `settings` | auto-delete period, background relaying on or off, language | On change |
+| `group-<n>` | one Group's state, or one pending invite | Whole, on every state change |
+| `chat-<n>` | one conversation's messages and outbox entries | Whole, on every change |
+
+- **Sealing**: each file is serialized, then sealed with XChaCha20-Poly1305 under the 32-byte data key, with a fresh random nonce and its own name as associated data, so a file cannot be swapped for another. It is written to a temporary file, flushed and renamed, so a crash leaves the old or the new version, never half of one (DDIA 7).
+- **Names leak nothing**: `<n>` is HMAC-SHA-256 of the fingerprint or group ID under the data key, so a directory listing does not reveal who the phone talks to.
+- **Data key**: random, 32 bytes. On iOS it is a Keychain item (`AfterFirstUnlockThisDeviceOnly`). On Android it is stored in a file encrypted by an AES-256-GCM key held in the Keystore. This is the "wrapping key" of Identity's storage decisions: deleting it makes every file unreadable.
+- **Auto-delete** (FR-9): each message carries `expires at` (sent or received + the period). A sweep at launch and every 60 s drops expired messages and outbox entries and rewrites the affected files. Changing the period recomputes `expires at` for every stored message. Dropped messages may survive in flash as ciphertext under the live data key until Panic Wipe deletes that key; that is the accepted limit of auto-delete.
+- Replication, partitioning and a query engine do not apply: one phone, ≈ 3.5 MB, every access pattern above is "load one conversation" or "scan everything once at launch".
+
 ## Communication
 
 ### Mesh
@@ -171,6 +257,48 @@ The Mesh never acknowledges or retries per hop: bitchat relays would not send th
 
 **Relay damping** (NFR-8, NFR-3), copied from bitchat iOS (C-3): with ≥ 6 Links a relayed broadcast's TTL is capped at 5; each Relay waits a random 10–40 ms (≤ 2 Links) up to 100–220 ms (≥ 10 Links); a scheduled Relay is cancelled when a copy arrives from another neighbour first (> 2 Links); and a broadcast goes to a subset of Links chosen deterministically from its packet ID. Fragments, announces and directed packets skip the subset.
 
+### Identity and crypto
+
+**Ownership** (NFR-1, FR-4, FR-14; SAHP 6, ADR-0005). Identity is the only writer of keys and the only module that runs crypto: the own Identity, Known Identity pinning, Noise sessions, QR verification, and Group state (create, add, remove, rotate, and verifying incoming state against the admin list), plus sealing and opening Group messages. Messaging (#26) owns conversations: what to send to whom, the outbox, receipts and message text.
+
+Interface to the rest of the app:
+
+| Caller | Calls into Identity | Gets back |
+|---|---|---|
+| Mesh | `sign(packet bytes)`, `verify(signature, bytes, signing key)` | valid or not |
+| Messaging | encrypt to fingerprint; seal for Group; create Group, add or remove member, leave | Noise or Group packet bytes for the Mesh, or "not ready" |
+| Messaging | decrypt packet received for this phone; open Group message | plaintext and the verified sender fingerprint, or dropped |
+| Messaging, UI | start QR verification; my QR code | **session ready / failed**, **Identity verified**, **Group invite pending**, **Group state changed** |
+
+| Path | Delivery | How |
+|---|---|---|
+| Noise handshake | Best effort, at most one in flight per fingerprint | Started lazily when Messaging first encrypts to an Identity with no session; Identity returns "not ready" and emits **session ready** or **session failed**. bitchat's timeouts (10 s initiator, 20 s responder) and rate limits (10 per minute per Peer, 30 globally) |
+| Direct Message plaintext waiting for a session | Not held by Identity | Messaging's outbox resends on **session ready**, so retries live in one place (ADR-0005) |
+| Group invite and key update | At-least-once, end to end | Noise-encrypted to each member and carried by Messaging's outbox, so a member who is away gets the key when back in range. Duplicates are dropped by (group ID, epoch). A rotation costs one packet per remaining member, ≤ 63 |
+| Group message | Best effort, repaired by catch-up | Sealed with the current epoch key, signed inside by the sender, flooded by the Mesh |
+| QR verification | Request-response over Noise | Scan a QR (valid signature, timestamp ± 5 min) → `verifyChallenge` with a fresh nonce → Verified only on a `verifyResponse` signed by the QR's Ed25519 key. hushh always answers bitchat's challenges |
+
+- **Signing** (NFR-4, NFR-1, FR-5): every packet hushh originates is Ed25519-signed: announce, Nearby post, leave, Noise handshake and transport, Group message. bitchat drops unsigned Nearby posts from known Peers, and the Mesh's Relay rule checks signatures when the sender is known. The signature never covers TTL, so the packet ID stays stable across Relays.
+- **QR format** (FR-7, NFR-4): bitchat's `bitchat://verify?v=1&noise=…&sign=…&nick=…&ts=…&nonce=…&sig=…`, with no `npub`, so each app scans the other's code. Verified is stored with the fingerprint and the pinned signing key, and is cleared if either one ever changes.
+- **Group invites need consent** (FR-14, FR-8): an invite appears as "X added you to Y: Join / Decline", and its messages are not shown until the user joins. Declining is silent, because bitchat has no decline message; the creator's roster still lists the user. Invites from blocked Identities are dropped silently. bitchat joins automatically; hushh asks so that strangers in a crowd cannot push content onto a phone.
+
+### Messaging
+
+Messaging calls the Mesh (**send broadcast**, **send to Peer**) and Identity (encrypt, seal, Group changes) and owns the outbox, the only retry loop in the app (ADR-0005).
+
+| Path | Delivery | How |
+|---|---|---|
+| Direct Message | At-least-once end to end, effectively-once on screen | Stored as pending and put in the outbox. Sent at once when the recipient is reachable and a session is ready; otherwise sent on **Peer reachable** or **session ready**. While reachable without a delivered receipt it is resent after 5, 10 and 20 s, then every 30 s. The receiver drops duplicates by message ID and answers every copy with a delivered receipt (`0x03`), so a lost receipt is repaired by the next resend (FR-4, NFR-2, NFR-5; DDIA 11) |
+| Delivered receipt | Best effort | Sent for every copy received; never retried |
+| Read receipt | Best effort | Sent once when the message is first shown on screen with the app in the foreground (`0x02`). If lost, the sender shows "delivered" |
+| Nearby post | Best effort, repaired by catch-up | Signed broadcast (FR-3) |
+| Group message | Best effort, repaired by catch-up | Sealed by Identity, flooded; no receipts, as bitchat. Messages whose inner timestamp is older than 6 h are dropped (FR-14) |
+| Group invite and key update | At-least-once | Outbox entry per member, sent on each **Peer reachable** or **session ready** (see Identity and crypto) |
+
+- **Favourites** (FR-6) are local only. hushh never sends bitchat's `[FAVORITED]` / `[UNFAVORITED]` text markers, because they tell the other person, and it consumes incoming ones without showing them.
+- **Block** (FR-8): Direct Messages and invites from a blocked fingerprint are dropped before storing, with no delivered receipt; their Nearby posts are hidden when shown. The Mesh still relays them.
+- **Notifications** (FR-11): one notification, "New message" (or its Hindi text), for Direct Messages and Group messages, never Nearby. It names no sender, shows no text and no count, and is cleared when the app opens, on auto-delete and on Panic Wipe.
+
 ## Failure modes
 
 ### Mesh
@@ -186,6 +314,36 @@ The Mesh never acknowledges or retries per hop: bitchat relays would not send th
 | iOS in the background | iOS hides the advertisement from Android scanners and throttles scanning. State restoration and pending connects to recently seen devices wake the app when they come near, as bitchat does (FR-13) | Degrade gracefully |
 | Android with the screen off | The foreground service keeps Links relaying. Scanning is continuous only below 2 Links; otherwise 5 s on / 10 s off, 3 s on / 15 s off at ≥ 6 Links. bitchat scans continuously in the background, likely the largest battery cost. Tuned against NFR-3 in field tests | Degrade gracefully |
 
+### Identity and crypto
+
+| Dependency or condition | When slow or down | Pattern |
+|---|---|---|
+| Keystore unavailable (booted, not yet unlocked) | Identity reports itself locked: the Mesh relays other Peers' packets (verifying needs only public keys) but sends no announces and nothing of its own. Retried on unlock. Never regenerates: a new Identity is created only when no Identity record exists at all (FR-1, NFR-1) | Degrade gracefully (RI 5) |
+| Wrapping key lost while app data remains | The data can never be decrypted, so hushh finishes a Panic Wipe silently and starts as a fresh install. It shows no message, because an interrupted Panic Wipe looks exactly the same and must stay indistinguishable from a fresh install (FR-10, NFR-1) | Fail cleanly, no half state |
+| Stale Noise session (other phone restarted) | A handshake from a fingerprint that already has a session replaces the session once it completes. A decrypt failure drops the session, starts a new handshake within the rate limits and emits **session failed**. Messaging's outbox resends after **session ready**; Identity retries nothing (FR-4, NFR-2, NFR-5) | Retries in one place (ADR-0005) |
+| Handshake floods | 10 handshakes per minute per Peer, 30 globally; 100 transport messages/s per Peer, 500 globally, as bitchat (NFR-8, NFR-3) | Rate limiting per client (SDI1 4) |
+| Group abuse by strangers | At most 16 pending invites (oldest dropped; stored so they survive a restart) and 64 Groups. An admin answers at most one key-sync request per member per Group per minute, and only to roster members. Messages for an unknown group ID are relayed, never decrypted. A state naming a different creator for a known group ID is rejected (FR-14, NFR-1, NFR-3) | Rate limiting, bulkhead on storage (SDI1 4, RI 5) |
+| Wrong phone clock (no time sync offline) | bitchat's windows are kept for interop (QR ± 5 min, packets ± 120 s, Group messages 6 h). A QR that fails only on its timestamp shows "Check both phones' clock" (FR-7, NFR-4) | Degrade gracefully |
+
+### Messaging
+
+| Dependency or condition | When slow or down | Pattern |
+|---|---|---|
+| Recipient away | The Direct Message waits in the outbox until the recipient is reachable or the message expires (FR-4, FR-9). At most 100 unsent messages per recipient and 1,000 in all; beyond that the composer refuses with "Too many unsent messages" instead of silently dropping (NFR-2) | Bounded queue, reject early (SRE 21) |
+| A sender flooding Direct Messages | Above bitchat's Noise limits, Messaging stores at most 20 messages in a burst and 1 per second sustained from one fingerprint; extra messages are dropped without a delivered receipt, so an honest sender's outbox resends them later. Caps storage growth at ≈ 3.6 MB/h per abusive sender, cleared by auto-delete (NFR-8, NFR-6) | Rate limiting per client (SDI1 4) |
+| Nearby overload | Memory holds the last 1,000 posts; the Mesh already sheds Nearby first (NFR-8) | Load shedding |
+| A store write fails (disk full) | The outgoing message is shown as not sent and is not handed to the Mesh, so screen and storage never disagree | Fail fast |
+
+### Device storage and Panic Wipe
+
+| Dependency or condition | When slow or down | Pattern |
+|---|---|---|
+| App killed mid-write | Temporary file plus rename: the previous version survives (DDIA 7) | Atomic replace |
+| A file fails to decrypt (corrupt flash) | That file is discarded and the rest of the store loads; a corrupt `identity` file counts as missing (a new Identity) | Bulkhead per file (RI 5) |
+| App killed during Panic Wipe | Files without a data key: finish the wipe silently on next launch (FR-10) | Idempotent wipe |
+| Store load at cold start on a 2 GB phone | Loaded on the IO thread while Nearby, which needs no storage, is already on screen (NFR-6) | Degrade gracefully |
+| Data outside the app's files | iOS app-switcher snapshot: content is covered when the app resigns active. Android: recents screenshot disabled (`setRecentsScreenshotEnabled(false)` on 13+, `FLAG_SECURE` below, which also blocks screenshots). Composer fields ask the keyboard not to learn (`IME_FLAG_NO_PERSONALIZED_LEARNING`; autocorrect off on iOS) (NFR-1, FR-10) | Keep nothing outside the store |
+
 ## Adapter boundaries
 
 ### Mesh
@@ -195,6 +353,18 @@ The Mesh never acknowledges or retries per hop: bitchat relays would not send th
 | Bluetooth LE radio | Out: advertise and scan on/off, connect to a device, write bytes to a Link, disconnect. In: Link up/down (with role and device), bytes received on a Link, write size limit, `tick(now)` about every 100 ms | CoreBluetooth (iOS, with state restoration); Android BLE (central, plus peripheral where the phone can advertise; connect-out only where it cannot) |
 
 Two adapters vary across this seam, so it is a real one. The Mesh core is one module shared by both platforms: a single-threaded state machine that holds no locks and never reads the clock, so every input, including time, arrives as an event (NFR-4, NFR-8, NFR-2). This is a requirement on #28: the stack must run one Mesh core on iOS and Android.
+
+### Identity, storage and the app shell
+
+| External technology | Port (what shared code depends on) | Adapters |
+|---|---|---|
+| Platform keystore | Load the data key (returns the key, **unavailable** or **absent**); create it; delete every app secret, including leftover iOS Keychain items | iOS Keychain (`AfterFirstUnlockThisDeviceOnly`, no iCloud); Android Keystore (AES-256-GCM key wrapping the data key, no user authentication, excluded from backup) |
+| File system | Read, write-then-rename and delete one file; list and delete everything | kotlinx-io on both platforms (one implementation, not a seam) |
+| Notifications | Show "New message"; clear all | `UNUserNotificationCenter` (iOS); `NotificationManager` with one channel (Android) |
+| Camera QR scanning | Start scanning → one decoded string; stop | AVFoundation metadata output (iOS); CameraX with ML Kit's bundled barcode model, which works offline (Android) |
+| Background execution | Relaying on or off | Android foreground service of type `connectedDevice`, turned off from Settings (FR-13); iOS `bluetooth-central` and `bluetooth-peripheral` background modes with state restoration |
+
+**Unavailable** and **absent** are different results, which is what keeps a locked phone from generating a new Identity (Failure modes). QR codes are drawn in shared code; only scanning needs the camera.
 
 ## Testing strategy
 
@@ -209,8 +379,21 @@ Tests call the real Mesh core; no mocks, no radio simulator.
 | Performance | The core processes ≥ 500 packets/s (10× the 1,000-Peer burst) within 20% of one CPU core on a low-end Android phone, staying under its memory caps | NFR-8, NFR-6, NFR-3 |
 | Field, by hand | A 5-phone chain: delivery ≥ 95%, p95 latency < 2 s at 1 hop and < 10 s at 4 hops, battery ≤ 3%/h screen off; monthly and before each release, against the current bitchat iOS release | NFR-2, NFR-3, NFR-5, NFR-4 |
 
+### Identity, Messaging and storage
+
+The same rules as the Mesh: tests call the real code, with no mocks and no simulators. Time comes in through `tick(now)`, so timeouts, resends, rate limits and auto-delete are tested without fakes.
+
+| Level | What it proves | Requirements |
+|---|---|---|
+| Unit | Noise XX passes the published Noise test vectors for `Noise_XX_25519_ChaChaPoly_SHA256`. Packet signing, QR canonical bytes, Group seal and open, and Group state signatures (v1, v2) match bitchat iOS byte for byte. For Groups these vectors are built by hand from bitchat's source, which publishes none. Outbox schedule, receipts, duplicate drop, Block and auto-delete follow the rules above | NFR-4, FR-4, FR-7, FR-9, FR-14 |
+| Security | A tampered packet, a changed signing key, a takeover by another creator, an old-epoch message, a state from a non-admin, a stale QR and a bad challenge response are all rejected; a swapped or corrupted store file is refused | NFR-1 |
+| Multi-core | Real Mesh, Identity and Messaging cores wired together: handshake; a Direct Message to an away Peer is delivered when it returns; Group create, add, remove and rotate; QR challenge and response | FR-4, FR-7, FR-14, NFR-2 |
+| Panic Wipe | Run against the real store on a phone: after the wipe no file, preference, Keychain or Keystore item of the app remains, and a scan of the app's storage finds none of the key bytes or message text written before it. The UI returns to first launch in < 1 s on a low-end Android phone | NFR-1, NFR-7, FR-10 |
+| Platform | The shared tests also run on the iOS simulator in CI, so the native libsodium build is exercised, not only the JVM one | NFR-4 |
+| Field, by hand | Direct Messages, Groups and QR verification work both ways with the current bitchat iOS release; Hindi renders on a 2 GB Android phone and on iOS 16; cold start to Nearby < 2 s on a 2 GB phone; monthly and before every release | NFR-4, NFR-6, FR-12 |
+
 ## Decisions
 
-- ADRs: [docs/adr/](adr/), Mesh: [ADR-0005](adr/0005-mesh-best-effort-crypto-agnostic-carrier.md)
+- ADRs: [docs/adr/](adr/). Stack: [ADR-0003](adr/0003-kotlin-multiplatform.md), [ADR-0004](adr/0004-libsodium-with-own-noise-xx.md). Mesh: [ADR-0005](adr/0005-mesh-best-effort-crypto-agnostic-carrier.md). Identity and storage: [ADR-0006](adr/0006-keys-and-data-sealed-under-one-keystore-key.md), [ADR-0007](adr/0007-sealed-file-store-not-sqlite.md). Groups: [ADR-0008](adr/0008-groups-follow-bitchat-admin-state.md)
 - Smaller choices: [docs/stack.md](stack.md)
-- Mesh tunables copied from bitchat or set here (Link caps, TTL, Relay delays, timeouts, queue and cache sizes, scan duty cycle) are recorded in the sections above and tuned in field tests.
+- Tunables copied from bitchat or set here (Link caps, TTL, Relay delays, timeouts, queue and cache sizes, scan duty cycle, handshake and outbox timings, rate limits) are recorded in the sections above and tuned in field tests.
