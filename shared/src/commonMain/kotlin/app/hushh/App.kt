@@ -36,6 +36,19 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import app.hushh.store.Keystore
+import app.hushh.store.Me
+import app.hushh.store.Opened
+import app.hushh.store.SealedStore
+import app.hushh.store.loadOrCreateMe
+import app.hushh.store.openStore
+import app.hushh.store.saveMe
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.io.files.Path
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -82,29 +95,46 @@ private val LightColors = lightColorScheme(
     onSecondaryContainer = Color(0xFF0E8F7E),
 )
 
-/** The Mesh core and the Nearby feed built from its events, one per app process. */
-private class Mesh(val core: MeshCore, val feed: NearbyFeed)
+/** Where the app keeps its sealed store: the platform keystore and a folder. Not wired on iOS until #51. */
+class Storage(val keystore: Keystore, val dirPath: String)
+
+/** The Mesh core, the Nearby feed built from its events, and where this phone's Identity was loaded from. */
+private class Mesh(val core: MeshCore, val feed: NearbyFeed, val store: SealedStore?, val me: Me)
 
 private var started: Mesh? = null
 
 /**
- * A fresh Identity and Nickname for this app process. Nothing is stored yet (that comes with
- * encrypted storage), and the Bluetooth adapters that carry radio commands come in later tickets.
+ * Loads this phone's Identity and Nickname from the sealed store (creating them on first launch)
+ * off the main thread, and starts the Mesh core. Without storage, a fresh Identity per process.
+ * The Bluetooth adapters that carry radio commands come in later tickets.
  */
-private suspend fun startMesh(): Mesh = started ?: run {
+private suspend fun startMesh(storage: Storage?): Mesh = started ?: run {
     LibsodiumInitializer.initialize()
-    val identity = Identity.generate()
-    val self = LocalPeer(randomNickname(), identity.noisePublicKey, identity.signingPublicKey)
+    val (store, me) = withContext(Dispatchers.Default) { openAndLoad(storage) }
+    val identity = me.identity
+    val self = LocalPeer(me.nickname, identity.noisePublicKey, identity.signingPublicKey)
     val feed = NearbyFeed(self.peerId, self.nickname)
     val core = MeshCore(self, identity::sign, { sig, data, key -> Identity.verify(sig, data, key) }, radio = {}, events = feed::onEvent)
-    Mesh(core, feed).also { started = it }
+    Mesh(core, feed, store, me).also { started = it }
+}
+
+/** Waits while the keystore is locked: an Identity is never created until the key can be read. */
+private suspend fun openAndLoad(storage: Storage?): Pair<SealedStore?, Me> {
+    if (storage == null) return null to Me(Identity.generate(), randomNickname())
+    while (true) {
+        when (val opened = openStore(storage.keystore, Path(storage.dirPath))) {
+            is Opened.Ready -> return opened.store to loadOrCreateMe(opened.store)
+            Opened.Locked -> delay(1_000)
+        }
+    }
 }
 
 @Composable
-fun App() {
+fun App(storage: Storage? = null) {
     MaterialTheme(colorScheme = if (isSystemInDarkTheme()) DarkColors else LightColors) {
-        val mesh = produceState<Mesh?>(null) { value = startMesh() }.value
+        val mesh = produceState<Mesh?>(null) { value = startMesh(storage) }.value
         val state = mesh?.feed?.state?.collectAsState()?.value
+        val scope = rememberCoroutineScope()
         // Time reaches the core only through tick, about every 100 ms (the core thread comes in #70).
         LaunchedEffect(mesh) {
             while (mesh != null) {
@@ -112,6 +142,8 @@ fun App() {
                 delay(100)
             }
         }
+        // The Nickname shown in Settings. A change is saved at once; announces use it from the next launch.
+        var nickname by remember(mesh) { mutableStateOf(mesh?.me?.nickname ?: "") }
         var tab by rememberSaveable { mutableStateOf(Tab.Nearby) }
         Scaffold(
             topBar = { TopBar(tab, state?.peerCount ?: 0) },
@@ -122,7 +154,11 @@ fun App() {
                 when (tab) {
                     Tab.Nearby -> NearbyScreen(state.nearby, onSend = { mesh.feed.post(mesh.core, it) })
                     Tab.People -> PeopleScreen(state.peers)
-                    Tab.Settings -> Unit
+                    Tab.Settings -> SettingsScreen(nickname) { new ->
+                        nickname = new
+                        val store = mesh.store ?: return@SettingsScreen
+                        scope.launch(Dispatchers.Default) { saveMe(store, Me(mesh.me.identity, new)) }
+                    }
                 }
             }
         }
