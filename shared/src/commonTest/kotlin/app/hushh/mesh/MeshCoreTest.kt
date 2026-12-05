@@ -90,7 +90,8 @@ class MeshCoreTest {
         p.a.core.linkConnected("link-b")
         p.a.post("hello")
         val timestamps = p.a.sent.map { Packet.decode(it.bytes)!!.timestamp }
-        assertEquals(listOf(1_733_400_000_123L, 1_733_400_000_123L), timestamps)
+        assertEquals(3, timestamps.size)
+        assertTrue(timestamps.all { it == 1_733_400_000_123L })
     }
 
     @Test
