@@ -95,6 +95,22 @@ class BitchatGoldenBytesTest {
         )
     }
 
+    @Test
+    fun packetIdsMatchBitchat() = withSodium {
+        val identity = goldenIdentity()
+        val announce = Announcement("quiet-otter-42", identity.noisePublicKey, identity.signingPublicKey).encode()!!
+        fun id(packet: Packet) = packet.id().toHex()
+        assertEquals("b57819ab9d65da1e297e711ed9d84749", id(Packet(Packet.TYPE_ANNOUNCE, peerId, timestamp, announce)))
+        assertEquals("8ad438b35414effe43b3cee4140d110f", id(Packet(Packet.TYPE_MESSAGE, peerId, timestamp + 1, "hello nearby 👋".encodeToByteArray())))
+        assertEquals("a9b8462c707889e5b29161372b20570d", id(Packet(Packet.TYPE_MESSAGE, peerId, timestamp + 2, "Nearby is public. ".repeat(20).encodeToByteArray())))
+        // TTL, recipient and route are not part of the ID.
+        assertEquals(
+            "10fba58367d067b8baf1655e75ed7ab2",
+            id(Packet(Packet.TYPE_MESSAGE, peerId, timestamp + 3, "v2 hi".encodeToByteArray(), ttl = 3, version = 2, recipientId = hex("0102030405060708"), route = listOf(hex("0909090909090909")))),
+        )
+        assertEquals("1f4b8327e66b48c563c8f699786238be", id(Packet(Packet.TYPE_MESSAGE, peerId, timestamp + 4, "pad me".encodeToByteArray())))
+    }
+
     /** Our encoding with bitchat's signature equals bitchat's bytes, the signature verifies, and decoding round-trips. */
     private fun assertWireMatches(packet: Packet, signature: String, wire: String, padding: Boolean = false) {
         val signed = packet.copy(signature = hex(signature))

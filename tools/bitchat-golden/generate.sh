@@ -9,7 +9,7 @@ WORK=$(mktemp -d)
 trap 'rm -rf "$WORK"' EXIT
 
 git clone -q --filter=blob:none --no-checkout https://github.com/permissionlesstech/bitchat.git "$WORK/bitchat"
-git -C "$WORK/bitchat" checkout -q "$COMMIT" -- localPackages/BitFoundation/Sources bitchat/Protocols/Packets.swift
+git -C "$WORK/bitchat" checkout -q "$COMMIT" -- localPackages/BitFoundation/Sources bitchat/Protocols/Packets.swift bitchat/Sync/PacketIdUtil.swift
 
 SRC="$WORK/bitchat/localPackages/BitFoundation/Sources/BitFoundation"
 mkdir "$WORK/build"
@@ -21,6 +21,7 @@ done
 { echo "import Foundation"
   awk '/^struct AnnouncementPacket/{p=1} /^\/\/\/ State that is authoritative/{p=0} p' \
     "$WORK/bitchat/bitchat/Protocols/Packets.swift"; } > "$WORK/build/AnnouncementPacket.swift"
+grep -v "import struct BitFoundation" "$WORK/bitchat/bitchat/Sync/PacketIdUtil.swift" > "$WORK/build/PacketIdUtil.swift"
 
 xcrun swiftc -O -o "$WORK/gen" "$WORK"/build/*.swift "$HERE/Stub.swift" "$HERE/main.swift"
 "$WORK/gen"
