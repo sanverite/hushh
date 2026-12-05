@@ -10,10 +10,10 @@ class MeshSecurityTest {
     /** A receiving core, and a real Peer ("asha") already announced to it on link "l". */
     private class Setup {
         val asha = Identity.generate()
-        val receiver = MeshCore(Identity.generate(), "me", send = { _, _ -> })
+        val receiver = TestPhone("me")
         init {
-            receiver.linkConnected("l")
-            receiver.bytesReceived("l", signed(asha, announce(asha, "asha")).encode()!!)
+            receiver.core.linkConnected("l")
+            receiver.core.bytesReceived("l", signed(asha, announce(asha, "asha")).encode()!!)
         }
     }
 
@@ -32,55 +32,55 @@ class MeshSecurityTest {
     @Test
     fun validMessageFromAnnouncedPeerIsShown() = withSodium {
         val s = Setup()
-        s.receiver.bytesReceived("l", signed(s.asha, message(s.asha, "hi")).encode()!!)
-        assertEquals(listOf("hi"), s.receiver.state.value.nearby.map { it.text })
+        s.receiver.core.bytesReceived("l", signed(s.asha, message(s.asha, "hi")).encode()!!)
+        assertEquals(listOf("hi"), s.receiver.state.nearby.map { it.text })
     }
 
     @Test
     fun unsignedMessageIsDropped() = withSodium {
         val s = Setup()
-        s.receiver.bytesReceived("l", message(s.asha, "unsigned").encode()!!)
-        assertTrue(s.receiver.state.value.nearby.isEmpty())
+        s.receiver.core.bytesReceived("l", message(s.asha, "unsigned").encode()!!)
+        assertTrue(s.receiver.state.nearby.isEmpty())
     }
 
     @Test
     fun messageSignedByAnotherKeyIsDropped() = withSodium {
         val s = Setup()
         val impostor = Identity.generate()
-        s.receiver.bytesReceived("l", signed(impostor, message(s.asha, "I am asha")).encode()!!)
-        assertTrue(s.receiver.state.value.nearby.isEmpty())
+        s.receiver.core.bytesReceived("l", signed(impostor, message(s.asha, "I am asha")).encode()!!)
+        assertTrue(s.receiver.state.nearby.isEmpty())
     }
 
     @Test
     fun tamperedMessageIsDropped() = withSodium {
         val s = Setup()
         val good = signed(s.asha, message(s.asha, "meet at gate 1"))
-        s.receiver.bytesReceived("l", good.copy(payload = "meet at gate 9".encodeToByteArray()).encode()!!)
-        assertTrue(s.receiver.state.value.nearby.isEmpty())
+        s.receiver.core.bytesReceived("l", good.copy(payload = "meet at gate 9".encodeToByteArray()).encode()!!)
+        assertTrue(s.receiver.state.nearby.isEmpty())
     }
 
     @Test
     fun relayedTtlChangeKeepsSignatureValid() = withSodium {
         val s = Setup()
-        s.receiver.bytesReceived("l", signed(s.asha, message(s.asha, "relayed")).copy(ttl = 3).encode()!!)
-        assertEquals(1, s.receiver.state.value.nearby.size)
+        s.receiver.core.bytesReceived("l", signed(s.asha, message(s.asha, "relayed")).copy(ttl = 3).encode()!!)
+        assertEquals(1, s.receiver.state.nearby.size)
     }
 
     @Test
     fun unsignedOrForgedAnnouncesAreDropped() = withSodium {
-        val receiver = MeshCore(Identity.generate(), "me", send = { _, _ -> })
-        receiver.linkConnected("l")
+        val receiver = TestPhone("me")
+        receiver.core.linkConnected("l")
         val mallory = Identity.generate()
         val victim = Identity.generate()
 
-        receiver.bytesReceived("l", announce(mallory, "unsigned").encode()!!)
+        receiver.core.bytesReceived("l", announce(mallory, "unsigned").encode()!!)
         // Signed by a different key than the one it carries.
-        receiver.bytesReceived("l", signed(victim, announce(mallory, "wrong key")).encode()!!)
+        receiver.core.bytesReceived("l", signed(victim, announce(mallory, "wrong key")).encode()!!)
         // Claims the victim's Peer ID with mallory's keys.
         val spoofed = announce(mallory, "spoofed").copy(senderId = victim.peerId.toBytes())
-        receiver.bytesReceived("l", signed(mallory, spoofed).encode()!!)
+        receiver.core.bytesReceived("l", signed(mallory, spoofed).encode()!!)
 
-        assertTrue(receiver.state.value.peers.isEmpty())
+        assertTrue(receiver.state.peers.isEmpty())
     }
 
     @Test
@@ -92,11 +92,11 @@ class MeshSecurityTest {
             Packet.TYPE_ANNOUNCE, s.asha.peerId.toBytes(), 3,
             Announcement("asha", s.asha.noisePublicKey, mallory.signingPublicKey).encode()!!,
         )
-        s.receiver.bytesReceived("l", signed(mallory, hijack).encode()!!)
-        s.receiver.bytesReceived("l", signed(mallory, message(s.asha, "follow me")).encode()!!)
-        s.receiver.bytesReceived("l", signed(s.asha, message(s.asha, "still me")).encode()!!)
+        s.receiver.core.bytesReceived("l", signed(mallory, hijack).encode()!!)
+        s.receiver.core.bytesReceived("l", signed(mallory, message(s.asha, "follow me")).encode()!!)
+        s.receiver.core.bytesReceived("l", signed(s.asha, message(s.asha, "still me")).encode()!!)
 
-        assertEquals(listOf("still me"), s.receiver.state.value.nearby.map { it.text })
+        assertEquals(listOf("still me"), s.receiver.state.nearby.map { it.text })
     }
 
     @Test
@@ -105,17 +105,17 @@ class MeshSecurityTest {
         val valid = signed(s.asha, message(s.asha, "Water + first aid at the east gate tent. ".repeat(5))).encode()!!
         val random = Random(42)
         // Every truncation of a valid packet.
-        for (n in 0 until valid.size) s.receiver.bytesReceived("l", valid.copyOf(n))
+        for (n in 0 until valid.size) s.receiver.core.bytesReceived("l", valid.copyOf(n))
         // Random single-byte corruptions, including the header, flags and lengths.
         repeat(2_000) {
             val bytes = valid.copyOf()
             bytes[random.nextInt(bytes.size)] = random.nextInt(256).toByte()
-            s.receiver.bytesReceived("l", bytes)
+            s.receiver.core.bytesReceived("l", bytes)
         }
         // Pure noise, including huge declared lengths and bogus compression headers.
-        repeat(2_000) { s.receiver.bytesReceived("l", random.nextBytes(random.nextInt(0, 300))) }
-        s.receiver.bytesReceived("l", hex("01020700000000000000000400ff") + ByteArray(8) + hex("ffff") + ByteArray(10))
+        repeat(2_000) { s.receiver.core.bytesReceived("l", random.nextBytes(random.nextInt(0, 300))) }
+        s.receiver.core.bytesReceived("l", hex("01020700000000000000000400ff") + ByteArray(8) + hex("ffff") + ByteArray(10))
 
-        assertTrue(s.receiver.state.value.nearby.all { it.sender == s.asha.peerId })
+        assertTrue(s.receiver.state.nearby.all { it.sender == s.asha.peerId })
     }
 }

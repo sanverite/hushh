@@ -30,6 +30,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -43,9 +44,13 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import app.hushh.mesh.Identity
+import app.hushh.mesh.LocalPeer
 import app.hushh.mesh.MeshCore
+import app.hushh.mesh.NearbyFeed
 import app.hushh.mesh.randomNickname
 import com.ionspin.kotlin.crypto.LibsodiumInitializer
+import kotlinx.coroutines.delay
+import kotlin.time.Clock
 import hushh.shared.generated.resources.Res
 import hushh.shared.generated.resources.app_logo_letter
 import hushh.shared.generated.resources.nearby_count
@@ -77,32 +82,45 @@ private val LightColors = lightColorScheme(
     onSecondaryContainer = Color(0xFF0E8F7E),
 )
 
-private var meshCore: MeshCore? = null
+/** The Mesh core and the Nearby feed built from its events, one per app process. */
+private class Mesh(val core: MeshCore, val feed: NearbyFeed)
+
+private var started: Mesh? = null
 
 /**
- * The one Mesh core for this app process, with a fresh Identity and Nickname.
- * Nothing is stored yet (that comes with encrypted storage), and the Bluetooth
- * adapters that move its bytes come in later tickets.
+ * A fresh Identity and Nickname for this app process. Nothing is stored yet (that comes with
+ * encrypted storage), and the Bluetooth adapters that carry radio commands come in later tickets.
  */
-private suspend fun meshCore(): MeshCore = meshCore ?: run {
+private suspend fun startMesh(): Mesh = started ?: run {
     LibsodiumInitializer.initialize()
-    MeshCore(Identity.generate(), randomNickname(), send = { _, _ -> }).also { meshCore = it }
+    val identity = Identity.generate()
+    val self = LocalPeer(randomNickname(), identity.noisePublicKey, identity.signingPublicKey)
+    val feed = NearbyFeed(self.peerId, self.nickname)
+    val core = MeshCore(self, identity::sign, { sig, data, key -> Identity.verify(sig, data, key) }, radio = {}, events = feed::onEvent)
+    Mesh(core, feed).also { started = it }
 }
 
 @Composable
 fun App() {
     MaterialTheme(colorScheme = if (isSystemInDarkTheme()) DarkColors else LightColors) {
-        val core = produceState<MeshCore?>(null) { value = meshCore() }.value
-        val state = core?.state?.collectAsState()?.value
+        val mesh = produceState<Mesh?>(null) { value = startMesh() }.value
+        val state = mesh?.feed?.state?.collectAsState()?.value
+        // Time reaches the core only through tick, about every 100 ms (the core thread comes in #70).
+        LaunchedEffect(mesh) {
+            while (mesh != null) {
+                mesh.core.tick(Clock.System.now().toEpochMilliseconds())
+                delay(100)
+            }
+        }
         var tab by rememberSaveable { mutableStateOf(Tab.Nearby) }
         Scaffold(
-            topBar = { TopBar(tab, state?.peers?.size ?: 0) },
+            topBar = { TopBar(tab, state?.peerCount ?: 0) },
             bottomBar = { BottomBar(tab) { tab = it } },
         ) { padding ->
             Box(Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding).imePadding()) {
-                if (core == null || state == null) return@Box
+                if (mesh == null || state == null) return@Box
                 when (tab) {
-                    Tab.Nearby -> NearbyScreen(state.nearby, onSend = core::postToNearby)
+                    Tab.Nearby -> NearbyScreen(state.nearby, onSend = { mesh.feed.post(mesh.core, it) })
                     Tab.People -> PeopleScreen(state.peers)
                     Tab.Settings -> Unit
                 }
