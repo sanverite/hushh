@@ -23,8 +23,18 @@ class Identity private constructor(
 
     fun sign(data: ByteArray): ByteArray = Signature.detached(data.asUByteArray(), signingSecretKey).asByteArray()
 
+    /** The private keys, only for saving in the sealed store. */
+    fun noisePrivateKey(): ByteArray = noisePrivateKey.asByteArray().copyOf()
+    fun signingSecretKey(): ByteArray = signingSecretKey.asByteArray().copyOf()
+
     companion object {
         fun generate() = Identity(LibsodiumRandom.buf(32), Signature.keypair().secretKey)
+
+        /** The Identity saved in the sealed store: a 32-byte Noise private key and a 64-byte Ed25519 secret key. */
+        fun fromKeys(noisePrivateKey: ByteArray, signingSecretKey: ByteArray): Identity {
+            require(noisePrivateKey.size == 32 && signingSecretKey.size == 64)
+            return Identity(noisePrivateKey.copyOf().asUByteArray(), signingSecretKey.copyOf().asUByteArray())
+        }
 
         /** A fixed Identity from 32-byte seeds, for tests. */
         fun fromSeeds(noiseSeed: ByteArray, signingSeed: ByteArray) =
