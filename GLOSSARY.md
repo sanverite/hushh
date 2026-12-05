@@ -61,3 +61,15 @@ _Avoid_: Connection, channel, socket
 **Relay**:
 Forwarding a packet that this phone neither sent nor is the recipient of.
 _Avoid_: Rebroadcast, repeat, forward (as a noun)
+
+**Fingerprint**:
+The SHA-256 of an Identity's Noise static public key, 32 bytes. Every stored record that points at an Identity uses it; the 8-byte Peer ID on the wire is its first 8 bytes.
+_Avoid_: Peer ID (for stored records), user ID, key hash
+
+**Epoch**:
+The version number of a Group's shared key. It goes up by one each time the creator or an admin rotates the key, for example when removing a member.
+_Avoid_: Generation, key version
+
+**Outbox**:
+The stored queue of Direct Messages and Group key updates waiting for a delivered receipt or for their recipient to come back in range. The only place in the app that retries.
+_Avoid_: Queue, pending store, courier
