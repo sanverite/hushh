@@ -1,27 +1,23 @@
 package app.hushh.mesh
 
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.update
-import kotlin.time.Clock
-
 /**
- * The Mesh core: the single entry point to the shared protocol code, used by the
- * app and the tests alike.
+ * The Mesh core: a single-threaded state machine that moves packets between Links.
  *
- * In: bytes received on a link, links connecting and disconnecting, and actions on this phone.
- * Out: bytes to send through [send] (a link ID, or null for every link) and the UI [state].
+ * In: Link events, bytes received on a Link, [tick] with the current time, and [sendBroadcast].
+ * Out: [RadioCommand]s to [radio] and [MeshEvent]s to [events].
  *
- * Not thread-safe: call it from one thread at a time.
+ * It never reads the clock (time arrives only through [tick]) and holds no private key: it signs
+ * and verifies through the functions it is given (ADR-0005). Not thread-safe: call it from one thread.
  */
 class MeshCore(
-    private val identity: Identity,
-    nickname: String,
-    private val send: (linkId: String?, bytes: ByteArray) -> Unit,
+    private val self: LocalPeer,
+    private val sign: (data: ByteArray) -> ByteArray,
+    private val verify: (signature: ByteArray, data: ByteArray, signingKey: ByteArray) -> Boolean,
+    private val radio: (RadioCommand) -> Unit,
+    private val events: (MeshEvent) -> Unit,
 ) {
-    private val _state = MutableStateFlow(MeshState(nickname))
-    val state: StateFlow<MeshState> = _state.asStateFlow()
+    /** The time of the last [tick], in milliseconds since the epoch. */
+    private var now = 0L
 
     /** Peers that announced on each link. */
     private val links = mutableMapOf<String, MutableSet<PeerId>>()
@@ -30,45 +26,46 @@ class MeshCore(
     /** Each Peer's Ed25519 signing key, pinned at its first valid announce. */
     private val signingKeys = mutableMapOf<PeerId, ByteArray>()
 
+    private var reachable = emptyMap<PeerId, String>()
+
+    fun tick(now: Long) {
+        this.now = now
+    }
+
     fun linkConnected(linkId: String) {
         links.getOrPut(linkId) { mutableSetOf() }
-        announcePacket()?.let { send(linkId, it) }
+        announcePacket()?.let { radio(RadioCommand.Write(linkId, it)) }
     }
 
     fun linkDisconnected(linkId: String) {
         links.remove(linkId) ?: return
-        updatePeers()
+        updateReachable()
     }
 
     fun bytesReceived(linkId: String, bytes: ByteArray) {
         val packet = Packet.decode(bytes) ?: return
-        if (PeerId(packet.senderId) == identity.peerId) return
+        if (PeerId(packet.senderId) == self.peerId) return
         when (packet.type) {
             Packet.TYPE_ANNOUNCE -> receiveAnnounce(linkId, packet)
-            Packet.TYPE_MESSAGE -> receiveNearbyMessage(packet)
+            Packet.TYPE_MESSAGE -> receiveBroadcast(packet)
         }
     }
 
-    /** Posts [text] to Nearby: signed, sent on every link and shown in our own feed. */
-    fun postToNearby(text: String) {
-        if (text.isBlank() || text.length > MAX_MESSAGE_LENGTH) return
-        val packet = signed(Packet(Packet.TYPE_MESSAGE, identity.peerId.toBytes(), now(), text.encodeToByteArray()))
-        val bytes = packet?.encode() ?: return
-        send(null, bytes)
-        addNearbyMessage(NearbyMessage(identity.peerId, _state.value.nickname, text, packet.timestamp, isMine = true))
+    /** Signs a broadcast of [type] carrying [payload], sends it on every Link and returns it. */
+    fun sendBroadcast(type: Int, payload: ByteArray): Packet? {
+        val packet = signed(Packet(type, self.peerId.toBytes(), now, payload)) ?: return null
+        radio(RadioCommand.WriteAll(packet.encode() ?: return null))
+        return packet
     }
 
-    private fun now() = Clock.System.now().toEpochMilliseconds()
-
     private fun announcePacket(): ByteArray? {
-        val payload = Announcement(_state.value.nickname, identity.noisePublicKey, identity.signingPublicKey).encode()
-            ?: return null
-        return signed(Packet(Packet.TYPE_ANNOUNCE, identity.peerId.toBytes(), now(), payload))?.encode()
+        val payload = Announcement(self.nickname, self.noisePublicKey, self.signingPublicKey).encode() ?: return null
+        return signed(Packet(Packet.TYPE_ANNOUNCE, self.peerId.toBytes(), now, payload))?.encode()
     }
 
     private fun signed(packet: Packet): Packet? {
         val data = packet.bytesForSigning() ?: return null
-        return packet.copy(signature = identity.sign(data))
+        return packet.copy(signature = sign(data))
     }
 
     /**
@@ -87,55 +84,57 @@ class MeshCore(
         // The other side's announce can arrive before our adapter reports the link.
         links.getOrPut(linkId) { mutableSetOf() } += peerId
         nicknames[peerId] = announcement.nickname
-        updatePeers()
+        updateReachable()
     }
 
-    /** A Nearby message is shown only if signed by a Peer we know. */
-    private fun receiveNearbyMessage(packet: Packet) {
-        val peerId = PeerId(packet.senderId)
-        val signingKey = signingKeys[peerId] ?: return
+    /** A broadcast is delivered only if signed by a Peer we know. */
+    private fun receiveBroadcast(packet: Packet) {
+        val signingKey = signingKeys[PeerId(packet.senderId)] ?: return
         if (!hasValidSignature(packet, signingKey)) return
-        val text = packet.payload.decodeUtf8OrNull() ?: return
-        addNearbyMessage(NearbyMessage(peerId, nicknames[peerId] ?: return, text, packet.timestamp, isMine = false))
+        events(MeshEvent.PacketReceived(packet))
     }
 
     private fun hasValidSignature(packet: Packet, signingKey: ByteArray): Boolean {
         val signature = packet.signature ?: return false
         val data = packet.bytesForSigning() ?: return false
-        return Identity.verify(signature, data, signingKey)
+        return verify(signature, data, signingKey)
     }
 
-    private fun updatePeers() {
-        val reachable = links.values.flatten().toSet()
-        _state.update { state -> state.copy(peers = reachable.map { Peer(it, nicknames[it] ?: "") }.sortedBy { it.nickname }) }
-    }
-
-    /** Nearby is held in memory only and capped, so a busy crowd can't grow it without bound. */
-    private fun addNearbyMessage(message: NearbyMessage) {
-        _state.update { it.copy(nearby = (it.nearby + message).takeLast(MAX_NEARBY_MESSAGES)) }
-    }
-
-    companion object {
-        /** Longest message, in characters, as in bitchat. */
-        const val MAX_MESSAGE_LENGTH = 60_000
-
-        private const val MAX_NEARBY_MESSAGES = 500
+    /** Reports Peers that became reachable (or changed Nickname), Peers that are gone, and the count. */
+    private fun updateReachable() {
+        val current = links.values.flatten().associateWith { nicknames[it] ?: "" }
+        val previous = reachable
+        reachable = current
+        for (peerId in previous.keys - current.keys) events(MeshEvent.PeerGone(peerId))
+        for ((peerId, nickname) in current) {
+            if (previous[peerId] != nickname) events(MeshEvent.PeerReachable(Peer(peerId, nickname)))
+        }
+        if (previous.size != current.size) events(MeshEvent.PeerCount(current.size))
     }
 }
 
-/** What the UI shows. */
-data class MeshState(
+/** This phone as the Mesh sees it: public keys only. */
+class LocalPeer(
     val nickname: String,
-    val nearby: List<NearbyMessage> = emptyList(),
-    val peers: List<Peer> = emptyList(),
-)
+    val noisePublicKey: ByteArray,
+    val signingPublicKey: ByteArray,
+) {
+    val peerId: PeerId = Identity.peerIdOf(noisePublicKey)
+}
 
-data class NearbyMessage(
-    val sender: PeerId,
-    val nickname: String,
-    val text: String,
-    val timestamp: Long,
-    val isMine: Boolean,
-)
+/** What the Mesh core asks the radio adapter to do. */
+sealed interface RadioCommand {
+    class Write(val linkId: String, val bytes: ByteArray) : RadioCommand
+    class WriteAll(val bytes: ByteArray) : RadioCommand
+}
+
+/** What the Mesh core reports to the rest of the app. */
+sealed interface MeshEvent {
+    /** A verified packet for this phone: a broadcast, or (later) one addressed to it. */
+    class PacketReceived(val packet: Packet) : MeshEvent
+    data class PeerReachable(val peer: Peer) : MeshEvent
+    data class PeerGone(val peerId: PeerId) : MeshEvent
+    data class PeerCount(val count: Int) : MeshEvent
+}
 
 data class Peer(val id: PeerId, val nickname: String)

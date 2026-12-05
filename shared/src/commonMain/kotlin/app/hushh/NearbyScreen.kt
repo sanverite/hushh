@@ -35,7 +35,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import app.hushh.mesh.MeshCore
+import app.hushh.mesh.NearbyFeed
 import app.hushh.mesh.NearbyMessage
 import hushh.shared.generated.resources.Res
 import hushh.shared.generated.resources.nearby_composer_hint
@@ -107,7 +107,7 @@ private fun Composer(onSend: (String) -> Unit) {
     Row(Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
         TextField(
             value = text,
-            onValueChange = { if (it.length <= MeshCore.MAX_MESSAGE_LENGTH) text = it },
+            onValueChange = { if (it.length <= NearbyFeed.MAX_MESSAGE_LENGTH) text = it },
             modifier = Modifier.weight(1f),
             placeholder = { Text(stringResource(Res.string.nearby_composer_hint)) },
             shape = RoundedCornerShape(24.dp),

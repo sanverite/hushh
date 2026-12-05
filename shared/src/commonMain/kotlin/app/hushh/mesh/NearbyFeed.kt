@@ -1,0 +1,75 @@
+package app.hushh.mesh
+
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+
+/**
+ * Builds what the Nearby and People screens show from the Mesh core's events.
+ * A stand-in until Messaging takes Nearby over (#62). Memory only.
+ */
+class NearbyFeed(private val selfId: PeerId, nickname: String) {
+    private val _state = MutableStateFlow(MeshState(nickname))
+    val state: StateFlow<MeshState> = _state.asStateFlow()
+
+    /** Every Nickname heard, so a post still shows its sender after the Peer is gone. */
+    private val nicknames = mutableMapOf<PeerId, String>()
+
+    fun onEvent(event: MeshEvent) {
+        when (event) {
+            is MeshEvent.PeerReachable -> {
+                nicknames[event.peer.id] = event.peer.nickname
+                _state.update { state ->
+                    state.copy(peers = (state.peers.filter { it.id != event.peer.id } + event.peer).sortedBy { it.nickname })
+                }
+            }
+            is MeshEvent.PeerGone -> _state.update { state -> state.copy(peers = state.peers.filter { it.id != event.peerId }) }
+            is MeshEvent.PeerCount -> _state.update { it.copy(peerCount = event.count) }
+            is MeshEvent.PacketReceived -> receive(event.packet)
+        }
+    }
+
+    /** Posts [text] to Nearby through [core] and shows it in our own feed. */
+    fun post(core: MeshCore, text: String) {
+        if (text.isBlank() || text.length > MAX_MESSAGE_LENGTH) return
+        val packet = core.sendBroadcast(Packet.TYPE_MESSAGE, text.encodeToByteArray()) ?: return
+        add(NearbyMessage(selfId, _state.value.nickname, text, packet.timestamp, isMine = true))
+    }
+
+    private fun receive(packet: Packet) {
+        if (packet.type != Packet.TYPE_MESSAGE) return
+        val sender = PeerId(packet.senderId)
+        val nickname = nicknames[sender] ?: return
+        val text = packet.payload.decodeUtf8OrNull() ?: return
+        add(NearbyMessage(sender, nickname, text, packet.timestamp, isMine = false))
+    }
+
+    /** Nearby is held in memory only and capped, so a busy crowd can't grow it without bound. */
+    private fun add(message: NearbyMessage) {
+        _state.update { it.copy(nearby = (it.nearby + message).takeLast(MAX_NEARBY_MESSAGES)) }
+    }
+
+    companion object {
+        /** Longest message, in characters, as in bitchat. */
+        const val MAX_MESSAGE_LENGTH = 60_000
+
+        private const val MAX_NEARBY_MESSAGES = 500
+    }
+}
+
+/** What the UI shows. */
+data class MeshState(
+    val nickname: String,
+    val nearby: List<NearbyMessage> = emptyList(),
+    val peers: List<Peer> = emptyList(),
+    val peerCount: Int = 0,
+)
+
+data class NearbyMessage(
+    val sender: PeerId,
+    val nickname: String,
+    val text: String,
+    val timestamp: Long,
+    val isMine: Boolean,
+)
