@@ -1,5 +1,7 @@
 package app.hushh.mesh
 
+import com.ionspin.kotlin.crypto.hash.Hash
+
 /**
  * One bitchat wire packet. [encode] and [Packet.decode] follow bitchat iOS
  * `BinaryProtocol.swift` (public domain) byte for byte. All numbers are big-endian.
@@ -79,12 +81,24 @@ data class Packet(
         return if (padding) pad(data) else data
     }
 
+    /**
+     * bitchat's packet ID (`PacketIdUtil`): the first 16 bytes of SHA-256 over type, sender ID,
+     * big-endian timestamp and payload. TTL is not included, so a relayed copy keeps the same ID.
+     */
+    @OptIn(ExperimentalUnsignedTypes::class)
+    fun id(): ByteArray {
+        val time = ByteArray(8) { (timestamp shr (8 * (7 - it))).toByte() }
+        val data = byteArrayOf(type.toByte()) + senderId.copyOf(ID_SIZE) + time + payload
+        return Hash.sha256(data.asUByteArray()).asByteArray().copyOf(16)
+    }
+
     /** The bytes that are signed: TTL 0, no signature, RSR cleared, padded. TTL changes when relayed. */
     fun bytesForSigning(): ByteArray? = copy(ttl = 0, signature = null, isRsr = false).encode(padding = true)
 
     companion object {
         const val TYPE_ANNOUNCE = 0x01
         const val TYPE_MESSAGE = 0x02
+        const val TYPE_REQUEST_SYNC = 0x21
 
         /** Hops a packet may travel from its origin. */
         const val TTL = 7

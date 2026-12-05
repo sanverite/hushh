@@ -17,6 +17,7 @@ func emit(_ name: String, _ p: BitchatPacket, padding: Bool = false) {
   var s = p; s.signature = try! signKey.signature(for: signing)
   print(name + ".signing", hex(signing)); print(name + ".signature", hex(s.signature!))
   print(name + ".wire", hex(s.toBinaryData(padding: padding)!))
+  print(name + ".id", hex(PacketIdUtil.computeId(p)))
 }
 let ts: UInt64 = 1_763_700_000_000
 let ann = AnnouncementPacket(nickname: "quiet-otter-42", noisePublicKey: noisePub, signingPublicKey: signPub,
