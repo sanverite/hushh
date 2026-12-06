@@ -7,45 +7,6 @@ import kotlin.test.assertTrue
 
 /** Dedup and flooding: real cores wired output to input, and crafted packets into one core. */
 class MeshRelayTest {
-    /** Phones wired along [edges]; phone i reaches phone j on its Link "i-j", so no two phones share a Link ID. */
-    private class Mesh(size: Int, edges: List<Pair<Int, Int>>) {
-        val phones = List(size) { TestPhone("phone-$it") }
-        private val neighbours = List(size) { i -> edges.mapNotNull { (a, b) -> if (a == i) b else if (b == i) a else null } }
-
-        init {
-            phones.forEachIndexed { i, phone ->
-                phone.radio = { command ->
-                    val targets = when (command) {
-                        is RadioCommand.Write -> listOf(command.linkId.substringAfter("-").toInt())
-                        is RadioCommand.WriteAll -> neighbours[i]
-                    }
-                    for (j in targets) phones[j].core.bytesReceived("$j-$i", command.bytes)
-                }
-            }
-            for ((a, b) in edges) {
-                phones[a].core.linkConnected("$a-$b")
-                phones[b].core.linkConnected("$b-$a")
-            }
-            // Announces sent while wiring reached only the Links up so far. A tick sends a fresh one
-            // (new timestamp, so a new packet ID) across the whole Mesh.
-            settle()
-        }
-
-        var now = 0L
-            private set
-
-        /** Ticks every phone in 10 ms steps for a second, long enough for every scheduled Relay. */
-        fun settle() {
-            repeat(100) {
-                now += 10
-                for (phone in phones) phone.core.tick(now)
-            }
-        }
-
-        /** How many times [phone] sent the packet with [id], as origin or Relay. */
-        fun sends(phone: TestPhone, id: ByteArray) = phone.sent.count { Packet.decode(it.bytes)!!.id().contentEquals(id) }
-    }
-
     @Test
     fun inADenseMeshDampingCutsRelaysAndPostsStillArrive() = withSodium {
         // 12 phones all linked to each other: 11 Links each. Plain flooding writes a post
@@ -54,7 +15,7 @@ class MeshRelayTest {
         var writes = 0
         var delivered = 0
         repeat(50) {
-            val mesh = Mesh(12, edges)
+            val mesh = TestMesh(12, edges)
             mesh.phones[0].post("Water at the east gate")
             mesh.settle()
             val id = Packet.decode(mesh.phones[0].sent.last().bytes)!!.id()
@@ -66,8 +27,8 @@ class MeshRelayTest {
         assertTrue(delivered >= 50 * 11 * 9 / 10, "$delivered of ${50 * 11} deliveries")
     }
 
-    private fun chain(size: Int) = Mesh(size, (0 until size - 1).map { it to it + 1 })
-    private fun ring(size: Int) = Mesh(size, (0 until size).map { it to (it + 1) % size })
+    private fun chain(size: Int) = TestMesh(size, (0 until size - 1).map { it to it + 1 })
+    private fun ring(size: Int) = TestMesh(size, (0 until size).map { it to (it + 1) % size })
 
     @Test
     fun aPostCrossesAChainOfFiveAndEveryCoreShowsItOnce() = withSodium {
