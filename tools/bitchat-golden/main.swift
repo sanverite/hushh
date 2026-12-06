@@ -23,6 +23,10 @@ let ts: UInt64 = 1_763_700_000_000
 let ann = AnnouncementPacket(nickname: "quiet-otter-42", noisePublicKey: noisePub, signingPublicKey: signPub,
                              directNeighbors: nil, capabilities: PeerCapabilities(rawValue: 0)).encode()!
 print("announce.payload", hex(ann))
+let neighbours = AnnouncementPacket(nickname: "quiet-otter-42", noisePublicKey: noisePub, signingPublicKey: signPub,
+                                    directNeighbors: [Data([1,2,3,4,5,6,7,8]), Data([9,9,9,9,9,9,9,9])],
+                                    capabilities: PeerCapabilities(rawValue: 0)).encode()!
+print("neighbours.payload", hex(neighbours))
 emit("announce", BitchatPacket(type: 0x01, senderID: peerID, recipientID: nil, timestamp: ts, payload: ann, signature: nil, ttl: 7))
 emit("message", BitchatPacket(type: 0x02, senderID: peerID, recipientID: nil, timestamp: ts + 1, payload: Data("hello nearby 👋".utf8), signature: nil, ttl: 7))
 let long = Data(String(repeating: "Nearby is public. ", count: 20).utf8)
