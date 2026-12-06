@@ -92,6 +92,9 @@ data class Packet(
         return Hash.sha256(data.asUByteArray()).asByteArray().copyOf(16)
     }
 
+    /** Not addressed to one Peer: no recipient, or bitchat's all-0xFF broadcast recipient. */
+    fun isBroadcast(): Boolean = recipientId?.all { it == 0xFF.toByte() } ?: true
+
     /** The bytes that are signed: TTL 0, no signature, RSR cleared, padded. TTL changes when relayed. */
     fun bytesForSigning(): ByteArray? = copy(ttl = 0, signature = null, isRsr = false).encode(padding = true)
 
