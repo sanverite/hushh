@@ -1,5 +1,6 @@
 package app.hushh.mesh
 
+import com.ionspin.kotlin.crypto.hash.Hash
 import kotlin.random.Random
 
 /**
@@ -30,15 +31,19 @@ class MeshCore(
     /** IDs of packets already handled, so each is shown and relayed at most once. */
     private val seen = PacketIdCache()
 
+    /** Relays waiting for their delay to pass, by packet ID. */
+    private val scheduledRelays = mutableMapOf<String, ScheduledRelay>()
+
     /** Every Peer heard since launch. Memory only: nothing about Peers is ever written to storage. */
     private val peers = mutableMapOf<PeerId, PeerEntry>()
 
     private var reachable = emptyMap<PeerId, String>()
     private var nextAnnounceAt = 0L
 
-    /** Advances time: sends the announce when it is due and drops Peers that went silent. */
+    /** Advances time: sends Relays and the announce when due, and drops Peers that went silent. */
     fun tick(now: Long) {
         this.now = now
+        sendDueRelays()
         if (now >= nextAnnounceAt) {
             announcePacket()?.let { radio(RadioCommand.WriteAll(it)) }
             nextAnnounceAt = now + announceInterval()
@@ -71,7 +76,15 @@ class MeshCore(
         // Every Relay lowers the TTL, so a packet still at full TTL came straight from the Peer on this Link.
         if (packet.ttl >= Packet.TTL && linkPeers[linkId].let { it != null && it != sender }) return
         val id = packet.id().toHex()
-        if (id in seen) return
+        if (id in seen) {
+            // Another neighbour already passed this broadcast on, so ours would mostly reach Peers that have it.
+            // As bitchat, never for types that catch-up can't repair.
+            val relay = scheduledRelays[id]
+            if (relay != null && relay.fromLink != linkId && links.size > FEW_LINKS &&
+                packet.isBroadcast() && packet.type !in NEVER_CANCELLED_TYPES
+            ) scheduledRelays.remove(id)
+            return
+        }
 
         if (packet.type == Packet.TYPE_ANNOUNCE) {
             if (!receiveAnnounce(linkId, packet)) return
@@ -82,13 +95,16 @@ class MeshCore(
             if (packet.type == Packet.TYPE_MESSAGE && signingKey != null) events(MeshEvent.PacketReceived(packet))
         }
         seen.add(id, now)
-        relay(linkId, packet)
+        scheduleRelay(id, linkId, packet)
     }
 
-    /** Signs a broadcast of [type] carrying [payload], sends it on every Link and returns it. */
+    /** Signs a broadcast of [type] carrying [payload], sends it on the Links [linksFor] picks and returns it. */
     fun sendBroadcast(type: Int, payload: ByteArray): Packet? {
         val packet = signed(Packet(type, self.peerId.toBytes(), now, payload)) ?: return null
-        radio(RadioCommand.WriteAll(packet.encode() ?: return null))
+        val bytes = packet.encode() ?: return null
+        val id = packet.id().toHex()
+        seen.add(id, now)
+        for (link in linksFor(packet, id, except = null)) radio(RadioCommand.Write(link, bytes))
         return packet
     }
 
@@ -105,7 +121,7 @@ class MeshCore(
     /** As bitchat: every 4 s with no Links, 15 ± 4 s connected, 30 ± 8 s with 6 or more Links. */
     private fun announceInterval(): Long = when {
         links.isEmpty() -> 4_000
-        links.size >= 6 -> 30_000 + Random.nextLong(-8_000, 8_001)
+        links.size >= DENSE_LINKS -> 30_000 + Random.nextLong(-8_000, 8_001)
         else -> 15_000 + Random.nextLong(-4_000, 4_001)
     }
 
@@ -129,14 +145,46 @@ class MeshCore(
         return true
     }
 
-    /** Sends [packet] on every other Link with TTL − 1, unless it was for this phone or has run out of hops. */
-    private fun relay(fromLink: String, packet: Packet) {
+    /**
+     * Schedules [packet] to go on every other Link with TTL − 1, unless it was for this phone or
+     * has run out of hops. In a dense spot a broadcast's TTL is capped first. The Relay waits a random delay that grows with the Link count, as bitchat's.
+     */
+    private fun scheduleRelay(id: String, fromLink: String, packet: Packet) {
         if (packet.type == Packet.TYPE_REQUEST_SYNC) return // link-local in bitchat
         if (packet.recipientId?.let { PeerId(it) } == self.peerId) return
-        val ttl = minOf(packet.ttl, Packet.TTL)
+        var ttl = minOf(packet.ttl, Packet.TTL)
         if (ttl <= 1) return
-        val bytes = packet.copy(ttl = ttl - 1).encode() ?: return
-        for (link in links) if (link != fromLink) radio(RadioCommand.Write(link, bytes))
+        if (links.size >= DENSE_LINKS && packet.isBroadcast()) ttl = minOf(ttl, DENSE_TTL)
+        val delay = when (links.size) {
+            in 0..FEW_LINKS -> Random.nextLong(10, 41)
+            in 3..5 -> Random.nextLong(60, 151)
+            in 6..9 -> Random.nextLong(80, 181)
+            else -> Random.nextLong(100, 221)
+        }
+        scheduledRelays[id] = ScheduledRelay(now + delay, fromLink, packet.copy(ttl = ttl - 1))
+    }
+
+    private fun sendDueRelays() {
+        val due = scheduledRelays.filterValues { it.dueAt <= now }
+        for ((id, relay) in due) {
+            scheduledRelays.remove(id)
+            val bytes = relay.packet.encode() ?: continue
+            for (link in linksFor(relay.packet, id, except = relay.fromLink)) radio(RadioCommand.Write(link, bytes))
+        }
+    }
+
+    /**
+     * The Links a packet goes on, as bitchat's `BLEFanoutSelector`: a broadcast goes to a subset of
+     * about log2 of the Links, the same for every copy of a packet. Neighbours' Relays reach the rest.
+     */
+    @OptIn(ExperimentalUnsignedTypes::class)
+    private fun linksFor(packet: Packet, id: String, except: String?): List<String> {
+        val allowed = links.filter { it != except }
+        if (!packet.isBroadcast() || packet.type in EVERY_LINK_TYPES) return allowed
+        val count = allowed.size
+        // Bit length of count − 1, plus one: ceil(log2(count)) + 1, as bitchat.
+        val size = if (count <= FEW_LINKS) count else minOf(count, 33 - (count - 1).countLeadingZeroBits())
+        return allowed.sortedBy { Hash.sha256("$id::$it".encodeToByteArray().asUByteArray()).asByteArray().toHex() }.take(size)
     }
 
     private fun hasValidSignature(packet: Packet, signingKey: ByteArray): Boolean {
@@ -163,13 +211,31 @@ class MeshCore(
         if (previous.size != current.size) events(MeshEvent.PeerCount(current.size))
     }
 
+    private class ScheduledRelay(val dueAt: Long, val fromLink: String, val packet: Packet)
+
     private class PeerEntry(val signingKey: ByteArray, val nickname: String, val lastHeard: Long)
 
     private companion object {
         const val REACHABLE_FOR = 60_000L
 
+        /** With this many Links a relayed broadcast's TTL is capped at [DENSE_TTL], as bitchat does. */
+        const val DENSE_LINKS = 6
+        const val DENSE_TTL = 5
+
+        /** With this many Links or fewer every Relay goes out: no subset and no cancelling. */
+        const val FEW_LINKS = 2
+
         /** Packets more than 2 minutes from our clock are dropped. */
         const val MAX_CLOCK_SKEW = 120_000L
+
+        /**
+         * Broadcast types that always go on every Link, as in bitchat: announce (it binds a Link),
+         * fragment, requestSync, nostrCarrier and voiceFrame (never repaired by catch-up).
+         */
+        val EVERY_LINK_TYPES = setOf(Packet.TYPE_ANNOUNCE, 0x20, Packet.TYPE_REQUEST_SYNC, 0x28, 0x29)
+
+        /** fragment, nostrCarrier and voiceFrame: bitchat never cancels their Relays. */
+        val NEVER_CANCELLED_TYPES = setOf(0x20, 0x28, 0x29)
 
         /** Every type in bitchat iOS's `MessageType`. Anything else is dropped. */
         val BITCHAT_TYPES = setOf(
