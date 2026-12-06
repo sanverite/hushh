@@ -40,6 +40,8 @@ class TestPhone(nickname: String, val identity: Identity = Identity.generate()) 
     fun post(text: String) = feed.post(core, text)
 }
 
+fun Packet.signedBy(identity: Identity) = copy(signature = identity.sign(bytesForSigning()!!))
+
 val RadioCommand.bytes: ByteArray
     get() = when (this) {
         is RadioCommand.Write -> bytes
@@ -73,9 +75,9 @@ class TestMesh(size: Int, edges: List<Pair<Int, Int>>) {
     var now = 0L
         private set
 
-    /** Ticks every phone in 10 ms steps for a second, long enough for every scheduled Relay. */
-    fun settle() {
-        repeat(100) {
+    /** Ticks every phone in 10 ms steps for [millis], by default long enough for every scheduled Relay. */
+    fun settle(millis: Long = 1_000) {
+        repeat((millis / 10).toInt()) {
             now += 10
             for (phone in phones) phone.core.tick(now)
         }
@@ -83,4 +85,53 @@ class TestMesh(size: Int, edges: List<Pair<Int, Int>>) {
 
     /** How many times [phone] sent the packet with [id], as origin or Relay. */
     fun sends(phone: TestPhone, id: ByteArray) = phone.sent.count { Packet.decode(it.bytes)!!.id().contentEquals(id) }
+}
+
+/** One core with the named Links, its clock at 10 s. */
+class PhoneOnLinks(links: List<String>) {
+    private val phone = TestPhone("me")
+    val core = phone.core
+    val events get() = phone.events
+    val peerId get() = phone.self.peerId
+    var now = 10_000L
+        private set
+
+    init {
+        tick(now)
+        for (link in links) core.linkConnected(link)
+        phone.sent.clear()
+    }
+
+    fun tick(time: Long) {
+        now = time
+        core.tick(time)
+    }
+
+    /**
+     * [identity]'s announce, listing [neighbours], arrives on [link]. At full [ttl] it is unrelayed
+     * and binds the Link to [identity].
+     */
+    fun announce(
+        identity: Identity,
+        link: String,
+        neighbours: List<PeerId> = emptyList(),
+        ttl: Int = Packet.TTL,
+        hasCapabilities: Boolean = true,
+    ) {
+        val announcement = Announcement("peer", identity.noisePublicKey, identity.signingPublicKey, neighbours, hasCapabilities)
+        val packet = Packet(Packet.TYPE_ANNOUNCE, identity.peerId.toBytes(), now, announcement.encode()!!, ttl = ttl)
+        core.bytesReceived(link, packet.signedBy(identity).encode()!!)
+        phone.sent.clear()
+    }
+
+    /** A packet of [type] from [from] to [to], signed, one hop from its sender. */
+    fun directed(from: Identity, to: PeerId, type: Int, ttl: Int = Packet.TTL): Packet {
+        val packet = Packet(type, from.peerId.toBytes(), now, "sealed".encodeToByteArray(), ttl = ttl, recipientId = to.toBytes())
+        return packet.signedBy(from)
+    }
+
+    fun receive(packet: Packet, link: String) = core.bytesReceived(link, packet.encode()!!)
+
+    /** Writes so far, then forgets them. */
+    fun writes(): List<RadioCommand.Write> = phone.sent.filterIsInstance<RadioCommand.Write>().also { phone.sent.clear() }
 }

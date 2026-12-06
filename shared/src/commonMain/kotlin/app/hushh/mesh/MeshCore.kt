@@ -40,6 +40,12 @@ class MeshCore(
     /** Every Peer heard since launch. Memory only: nothing about Peers is ever written to storage. */
     private val peers = mutableMapOf<PeerId, PeerEntry>()
 
+    /** When a source-routed send to a Peer went out with no packet from that Peer since. */
+    private val routedSendsAwaitingReply = mutableMapOf<PeerId, Long>()
+
+    /** Peers whose route failed: sends to them flood until the time given. */
+    private val floodUntil = mutableMapOf<PeerId, Long>()
+
     private var reachable = emptyMap<PeerId, String>()
     private var nextAnnounceAt = 0L
 
@@ -104,6 +110,9 @@ class MeshCore(
             }
         }
         seen.add(id, now)
+        // Any packet from a Peer shows a route to it works (bitchat's route confirmation).
+        routedSendsAwaitingReply.remove(sender)
+        if (packet.version >= 2) peers[sender]?.spokeV2At = now
         scheduleRelay(id, linkId, packet)
     }
 
@@ -118,11 +127,17 @@ class MeshCore(
     }
 
     /**
-     * Signs [payload] of [type] for the Peer [to], sends it and returns it. With no Link it is held
-     * for 60 s and sent on the first Link that comes up.
+     * Signs [payload] of [type] for the Peer [to], sends it and returns it. It goes on the Peer's Link
+     * if there is one, else along the [shortestPath] (as a v2 packet), else on every Link. With no
+     * Link it is held for [HOLD_FOR] and sent on the first Link that comes up.
      */
     fun sendToPeer(to: PeerId, type: Int, payload: ByteArray): Packet? {
-        val packet = signed(Packet(type, self.peerId.toBytes(), now, payload, recipientId = to.toBytes())) ?: return null
+        val route = if (links.isEmpty() || to in linkPeers.values || !routeAllowed(to)) null else shortestPath(to)
+        if (route != null) routedSendsAwaitingReply.getOrPut(to) { now }
+        val unsigned = Packet(type, self.peerId.toBytes(), now, payload, recipientId = to.toBytes())
+        val packet = signed(
+            if (route == null) unsigned else unsigned.copy(version = 2, route = route.map { it.toBytes() }),
+        ) ?: return null
         val bytes = packet.encode() ?: return null
         val id = packet.id().toHex()
         seen.add(id, now)
@@ -132,7 +147,8 @@ class MeshCore(
     }
 
     private fun announcePacket(): ByteArray? {
-        val payload = Announcement(self.nickname, self.noisePublicKey, self.signingPublicKey).encode() ?: return null
+        val neighbours = linkPeers.values.distinct()
+        val payload = Announcement(self.nickname, self.noisePublicKey, self.signingPublicKey, neighbours).encode() ?: return null
         return signed(Packet(Packet.TYPE_ANNOUNCE, self.peerId.toBytes(), now, payload))?.encode()
     }
 
@@ -160,7 +176,11 @@ class MeshCore(
         val pinned = peers[peerId]?.signingKey
         if (pinned != null && !pinned.contentEquals(announcement.signingPublicKey)) return false
         if (!hasValidSignature(packet, announcement.signingPublicKey)) return false
-        peers[peerId] = PeerEntry(announcement.signingPublicKey, announcement.nickname, lastHeard = now)
+        peers[peerId] = PeerEntry(
+            announcement.signingPublicKey, announcement.nickname, lastHeard = now,
+            neighbours = announcement.neighbours.toSet() - peerId,
+            spokeV2At = if (announcement.hasCapabilities) now else peers[peerId]?.spokeV2At,
+        )
         // The other side's announce can arrive before our adapter reports the link.
         links += linkId
         if (packet.ttl >= Packet.TTL) linkPeers[linkId] = peerId
@@ -213,14 +233,30 @@ class MeshCore(
     private fun linksFor(packet: Packet, id: String, except: String?): List<String> {
         val allowed = links.filter { it != except }
         if (!packet.isBroadcast()) {
-            val recipient = PeerId(packet.recipientId!!)
-            return allowed.firstOrNull { linkPeers[it] == recipient }?.let(::listOf) ?: allowed
+            val next = nextHop(packet)
+            return allowed.firstOrNull { linkPeers[it] == next }?.let(::listOf) ?: allowed
         }
         if (packet.type in EVERY_LINK_TYPES) return allowed
         val count = allowed.size
         // Bit length of count − 1, plus one: ceil(log2(count)) + 1, as bitchat.
         val size = if (count <= FEW_LINKS) count else minOf(count, 33 - (count - 1).countLeadingZeroBits())
         return allowed.sortedBy { Hash.sha256("$id::$it".encodeToByteArray().asUByteArray()).asByteArray().toHex() }.take(size)
+    }
+
+    /**
+     * Where a directed packet goes next: along its source route if this phone is on it (or sent it),
+     * else straight to the recipient. With no Link to that Peer the packet floods, as bitchat.
+     */
+    private fun nextHop(packet: Packet): PeerId {
+        val recipient = PeerId(packet.recipientId!!)
+        val route = packet.route.map { PeerId(it) }
+        if (route.isEmpty()) return recipient
+        val at = route.indexOf(self.peerId)
+        return when {
+            at == -1 -> if (PeerId(packet.senderId) == self.peerId) route.first() else recipient
+            at == route.lastIndex -> recipient
+            else -> route[at + 1]
+        }
     }
 
     private fun hasValidSignature(packet: Packet, signingKey: ByteArray): Boolean {
@@ -249,10 +285,64 @@ class MeshCore(
 
     private class ScheduledRelay(val dueAt: Long, val fromLink: String, val packet: Packet)
 
-    private class PeerEntry(val signingKey: ByteArray, val nickname: String, val lastHeard: Long)
+    private class PeerEntry(
+        val signingKey: ByteArray,
+        val nickname: String,
+        val lastHeard: Long,
+        /** The Peers it announced on its Links. */
+        val neighbours: Set<PeerId>,
+        /** When it last showed it decodes v2 packets; as bitchat, that counts for 60 s. */
+        var spokeV2At: Long?,
+    ) {
+        fun speaksV2(now: Long) = spokeV2At.let { it != null && now - it <= REACHABLE_FOR }
+    }
+
+    /**
+     * The shortest path to [to] over at most [MAX_ROUTE_HOPS] other Peers, as bitchat's
+     * `MeshTopologyTracker`: only edges both ends announced in the last 60 s, and only through
+     * Peers that decode v2 packets. Returns the hops between us and [to], or null.
+     */
+    private fun shortestPath(to: PeerId): List<PeerId>? {
+        fun neighboursOf(peer: PeerId): Set<PeerId> = when (peer) {
+            self.peerId -> linkPeers.values.toSet()
+            else -> peers[peer]?.takeIf { now - it.lastHeard <= REACHABLE_FOR }?.neighbours.orEmpty()
+        }
+        val cameFrom = mutableMapOf<PeerId, PeerId>()
+        var frontier = listOf(self.peerId)
+        repeat(MAX_ROUTE_HOPS + 1) {
+            frontier = frontier.flatMap { from ->
+                neighboursOf(from).filter { next ->
+                    next != self.peerId && next !in cameFrom && peers[next]?.speaksV2(now) == true &&
+                        from in neighboursOf(next) && cameFrom.put(next, from) == null
+                }
+            }
+            if (to in cameFrom) {
+                return generateSequence(cameFrom[to]) { cameFrom[it] }.takeWhile { it != self.peerId }.toList().reversed()
+            }
+        }
+        return null
+    }
+
+    /** As bitchat: a routed send with no packet back from the Peer in 10 s floods to it for 60 s. */
+    private fun routeAllowed(to: PeerId): Boolean {
+        val sentAt = routedSendsAwaitingReply[to]
+        if (sentAt != null && now - sentAt > ROUTE_CONFIRM_WITHIN) {
+            routedSendsAwaitingReply.remove(to)
+            floodUntil[to] = now + FLOOD_AFTER_ROUTE_FAILS
+        }
+        val until = floodUntil[to] ?: return true
+        if (now < until) return false
+        floodUntil.remove(to)
+        return true
+    }
 
     private companion object {
         const val REACHABLE_FOR = 60_000L
+
+        /** Source routes use at most this many Peers between us and the recipient, as bitchat. */
+        const val MAX_ROUTE_HOPS = 4
+        const val ROUTE_CONFIRM_WITHIN = 10_000L
+        const val FLOOD_AFTER_ROUTE_FAILS = 60_000L
 
         /** How long a packet sent to a Peer with no Link waits for one. */
         const val HOLD_FOR = 60_000L

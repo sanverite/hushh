@@ -45,6 +45,19 @@ class BitchatGoldenBytesTest {
     }
 
     @Test
+    fun announceWithNeighboursMatchesBitchat() = withSodium {
+        val identity = goldenIdentity()
+        val neighbours = listOf(PeerId("0102030405060708"), PeerId("0909090909090909"))
+        val payload = Announcement("quiet-otter-42", identity.noisePublicKey, identity.signingPublicKey, neighbours).encode()!!
+        assertEquals(
+            "010e71756965742d6f747465722d34320220358072d6365880d1aeea329adf9121383851ed21a28e3b75e965d0d2cd166254" +
+                "032003a107bff3ce10be1d70dd18e74bc09967e4d6309ba50d5f1ddc8664125531b8041001020304050607080909090909090909050100",
+            payload.toHex(),
+        )
+        assertEquals(neighbours, Announcement.decode(payload)!!.neighbours)
+    }
+
+    @Test
     fun nearbyMessageMatchesBitchat() = withSodium {
         assertWireMatches(
             Packet(Packet.TYPE_MESSAGE, peerId, timestamp + 1, "hello nearby 👋".encodeToByteArray()),
