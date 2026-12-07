@@ -31,6 +31,16 @@ class MeshCore(
     /** IDs of packets already handled, so each is shown and relayed at most once. */
     private val seen = PacketIdCache()
 
+    /** Broadcasts kept for neighbours that missed them. */
+    private val catchUp = CatchUpStore()
+
+    /** When we last asked the Peer on each Link for missed broadcasts, so its replies may be old. */
+    private val syncAskedAt = mutableMapOf<String, Long>()
+
+    /** When we answered each Link's recent sync requests, to limit how often it can ask. */
+    private val syncAnsweredAt = mutableMapOf<String, MutableList<Long>>()
+    private var nextSyncAt = 0L
+
     /** Relays waiting for their delay to pass, by packet ID. */
     private val scheduledRelays = mutableMapOf<String, ScheduledRelay>()
 
@@ -54,6 +64,10 @@ class MeshCore(
         this.now = now
         held.removeAll { (sentAt, _) -> now - sentAt > HOLD_FOR }
         sendDueRelays()
+        if (now >= nextSyncAt) {
+            askForMissedBroadcasts()
+            nextSyncAt = now + SYNC_EVERY
+        }
         if (now >= nextAnnounceAt) {
             announcePacket()?.let { radio(RadioCommand.WriteAll(it)) }
             nextAnnounceAt = now + announceInterval()
@@ -72,6 +86,8 @@ class MeshCore(
     fun linkDisconnected(linkId: String) {
         if (!links.remove(linkId)) return
         linkPeers.remove(linkId)
+        syncAskedAt.remove(linkId)
+        syncAnsweredAt.remove(linkId)
         updateReachable()
     }
 
@@ -84,7 +100,9 @@ class MeshCore(
         val sender = PeerId(packet.senderId)
         if (sender == self.peerId) return
         if (packet.type !in BITCHAT_TYPES) return
-        if (packet.timestamp !in now - MAX_CLOCK_SKEW..now + MAX_CLOCK_SKEW) return
+        // A reply to our sync request may be hours old, but never from the future.
+        val solicited = packet.isRsr && packet.ttl == 0 && syncAskedAt[linkId]?.let { now - it <= SYNC_REPLY_WITHIN } == true
+        if (packet.timestamp > now + MAX_CLOCK_SKEW || (packet.timestamp < now - MAX_CLOCK_SKEW && !solicited)) return
         // Every Relay lowers the TTL, so a packet still at full TTL came straight from the Peer on this Link.
         if (packet.ttl >= Packet.TTL && linkPeers[linkId].let { it != null && it != sender }) return
         val id = packet.id().toHex()
@@ -98,18 +116,28 @@ class MeshCore(
             return
         }
 
+        // A packet from a Peer we haven't heard announce yet is relayed, but not delivered or kept.
+        val verified: Boolean
         if (packet.type == Packet.TYPE_ANNOUNCE) {
             if (!receiveAnnounce(linkId, packet)) return
+            verified = true
         } else {
             val signingKey = peers[sender]?.signingKey
             if (signingKey != null && !hasValidSignature(packet, signingKey)) return
-            // A packet from a Peer we haven't heard announce yet is relayed but not delivered.
+            verified = signingKey != null
             val forMe = packet.recipientId?.let { PeerId(it) } == self.peerId
-            if (signingKey != null && (forMe || packet.type == Packet.TYPE_MESSAGE && packet.isBroadcast())) {
+            // A sync request is for the Mesh itself, not for Messaging.
+            val deliver = (forMe && packet.type != Packet.TYPE_REQUEST_SYNC) || (packet.type == Packet.TYPE_MESSAGE && packet.isBroadcast())
+            if (verified && deliver) {
                 events(MeshEvent.PacketReceived(packet))
             }
+            // As bitchat, only the Peer on this Link may ask, since a reply can replay the whole store.
+            if (packet.type == Packet.TYPE_REQUEST_SYNC && packet.ttl == 0 && (forMe || packet.isBroadcast()) &&
+                verified && linkPeers[linkId] == sender
+            ) answerSync(linkId, packet.payload)
         }
         seen.add(id, now)
+        if (verified) catchUp.add(packet, now)
         // Any packet from a Peer shows a route to it works (bitchat's route confirmation).
         routedSendsAwaitingReply.remove(sender)
         if (packet.version >= 2) peers[sender]?.spokeV2At = now
@@ -122,8 +150,41 @@ class MeshCore(
         val bytes = packet.encode() ?: return null
         val id = packet.id().toHex()
         seen.add(id, now)
+        catchUp.add(packet, now)
         for (link in linksFor(packet, id, except = null)) radio(RadioCommand.Write(link, bytes))
         return packet
+    }
+
+    /**
+     * Every 15 s, sends each bound Link's Peer a filter of the broadcasts we hold (bitchat's
+     * `requestSync`, never relayed); it sends back the ones we lack.
+     */
+    private fun askForMissedBroadcasts() {
+        if (linkPeers.isEmpty()) return
+        val request = SyncRequest.of(catchUp.fresh(now).map { it.id to it.packet.timestamp }).encode()
+        for ((link, peer) in linkPeers) {
+            val packet = signed(Packet(Packet.TYPE_REQUEST_SYNC, self.peerId.toBytes(), now, request, ttl = 0, recipientId = peer.toBytes()))
+            radio(RadioCommand.Write(link, packet?.encode() ?: continue))
+            syncAskedAt[link] = now
+        }
+    }
+
+    /**
+     * Sends back on [linkId] every broadcast we hold that the request's filter lacks, flagged as a
+     * reply with TTL 0 so it isn't relayed. As bitchat: at most 8 answers per Link in 30 s, and
+     * posts older than the filter's cursor are left out.
+     */
+    private fun answerSync(linkId: String, payload: ByteArray) {
+        val request = SyncRequest.decode(payload) ?: return
+        val answered = syncAnsweredAt.getOrPut(linkId) { mutableListOf() }
+        answered.removeAll { now - it > SYNC_ANSWER_WINDOW }
+        if (answered.size >= SYNC_ANSWERS_PER_WINDOW) return
+        answered += now
+        for (stored in catchUp.fresh(now)) {
+            if (!request.wants(stored.id, stored.packet)) continue
+            val bytes = stored.packet.copy(ttl = 0, isRsr = true).encode() ?: continue
+            radio(RadioCommand.Write(linkId, bytes))
+        }
     }
 
     /**
@@ -338,6 +399,11 @@ class MeshCore(
 
     private companion object {
         const val REACHABLE_FOR = 60_000L
+
+        const val SYNC_EVERY = 15_000L
+        const val SYNC_REPLY_WITHIN = 30_000L
+        const val SYNC_ANSWER_WINDOW = 30_000L
+        const val SYNC_ANSWERS_PER_WINDOW = 8
 
         /** Source routes use at most this many Peers between us and the recipient, as bitchat. */
         const val MAX_ROUTE_HOPS = 4

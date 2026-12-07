@@ -51,7 +51,7 @@ val RadioCommand.bytes: ByteArray
 /** Phones wired along [edges]; phone i reaches phone j on its Link "i-j", so no two phones share a Link ID. */
 class TestMesh(size: Int, edges: List<Pair<Int, Int>>) {
     val phones = List(size) { TestPhone("phone-$it") }
-    private val neighbours = List(size) { i -> edges.mapNotNull { (a, b) -> if (a == i) b else if (b == i) a else null } }
+    private val neighbours = List(size) { mutableListOf<Int>() }
 
     init {
         phones.forEachIndexed { i, phone ->
@@ -63,10 +63,7 @@ class TestMesh(size: Int, edges: List<Pair<Int, Int>>) {
                 for (j in targets) phones[j].core.bytesReceived("$j-$i", command.bytes)
             }
         }
-        for ((a, b) in edges) {
-            phones[a].core.linkConnected("$a-$b")
-            phones[b].core.linkConnected("$b-$a")
-        }
+        for ((a, b) in edges) connect(a, b)
         // Announces sent while wiring reached only the Links up so far. A tick sends a fresh one
         // (new timestamp, so a new packet ID) across the whole Mesh.
         settle()
@@ -74,6 +71,14 @@ class TestMesh(size: Int, edges: List<Pair<Int, Int>>) {
 
     var now = 0L
         private set
+
+    /** Brings up a Link between phones [a] and [b]. */
+    fun connect(a: Int, b: Int) {
+        neighbours[a] += b
+        neighbours[b] += a
+        phones[a].core.linkConnected("$a-$b")
+        phones[b].core.linkConnected("$b-$a")
+    }
 
     /** Ticks every phone in 10 ms steps for [millis], by default long enough for every scheduled Relay. */
     fun settle(millis: Long = 1_000) {
