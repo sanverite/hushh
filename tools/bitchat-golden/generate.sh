@@ -10,7 +10,8 @@ trap 'rm -rf "$WORK"' EXIT
 
 git clone -q --filter=blob:none --no-checkout https://github.com/permissionlesstech/bitchat.git "$WORK/bitchat"
 git -C "$WORK/bitchat" checkout -q "$COMMIT" -- localPackages/BitFoundation/Sources bitchat/Protocols/Packets.swift bitchat/Sync/PacketIdUtil.swift \
-  bitchat/Sync/GCSFilter.swift bitchat/Sync/SyncTypeFlags.swift bitchat/Models/RequestSyncPacket.swift
+  bitchat/Sync/GCSFilter.swift bitchat/Sync/SyncTypeFlags.swift bitchat/Models/RequestSyncPacket.swift \
+  bitchat/Services/BLE/BLEOutboundFragmentPlanner.swift
 
 SRC="$WORK/bitchat/localPackages/BitFoundation/Sources/BitFoundation"
 mkdir "$WORK/build"
@@ -23,7 +24,7 @@ done
   awk '/^struct AnnouncementPacket/{p=1} /^\/\/\/ State that is authoritative/{p=0} p' \
     "$WORK/bitchat/bitchat/Protocols/Packets.swift"; } > "$WORK/build/AnnouncementPacket.swift"
 grep -v "import struct BitFoundation" "$WORK/bitchat/bitchat/Sync/PacketIdUtil.swift" > "$WORK/build/PacketIdUtil.swift"
-for f in bitchat/Sync/GCSFilter bitchat/Sync/SyncTypeFlags bitchat/Models/RequestSyncPacket; do
+for f in bitchat/Sync/GCSFilter bitchat/Sync/SyncTypeFlags bitchat/Models/RequestSyncPacket bitchat/Services/BLE/BLEOutboundFragmentPlanner; do
   grep -v -e "import BitFoundation" -e "import BitLogger" "$WORK/bitchat/$f.swift" > "$WORK/build/$(basename $f).swift"
 done
 

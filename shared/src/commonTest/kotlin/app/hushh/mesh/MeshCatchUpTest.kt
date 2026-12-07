@@ -178,6 +178,11 @@ class MeshCatchUpTest {
         writes()
         val filter = SyncRequest.of(have.map { it.id() to it.timestamp }).encode()
         receive(Packet(Packet.TYPE_REQUEST_SYNC, asha.peerId.toBytes(), now, filter, ttl = 0, recipientId = peerId.toBytes()).signedBy(asha), link = "a")
-        return writes().filter { it.linkId == "a" }.map { Packet.decode(it.bytes)!! }
+        // Replies too big for one write come as fragments: rebuild them.
+        val assembler = FragmentAssembler()
+        return writes().filter { it.linkId == "a" }.mapNotNull {
+            val packet = Packet.decode(it.bytes)!!
+            if (packet.type != Packet.TYPE_FRAGMENT) packet else assembler.add(packet, now)?.let(Packet::decode)
+        }
     }
 }

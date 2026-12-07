@@ -50,3 +50,20 @@ let goldenIds = ["b57819ab9d65da1e297e711ed9d84749", "8ad438b35414effe43b3cee414
                  "10fba58367d067b8baf1655e75ed7ab2", "1f4b8327e66b48c563c8f699786238be"]
 print("sync.small", hex(syncPayload(goldenIds.enumerated().map { (Data(hexString: $0.element)!, ts + UInt64($0.offset)) })))
 print("sync.big", hex(syncPayload((0..<400).map { i in (Data([UInt8(i >> 8), UInt8(i & 0xFF)] + [UInt8](repeating: 0xAB, count: 14)), ts - UInt64(i)) })))
+
+// Fragments, split by bitchat's own BLEOutboundFragmentPlanner with a fixed fragment ID. The inner
+// packets carry a fixed signature so every byte is reproducible.
+func emitFragments(_ name: String, _ p: BitchatPacket, maxChunk: Int) {
+  print(name + ".packet", hex(p.toBinaryData(padding: false)!))
+  let request = BLEOutboundFragmentTransferRequest(packet: p, pad: false, maxChunk: maxChunk, directedPeer: nil)
+  let plan = BLEOutboundFragmentPlanner.makePlan(for: request, defaultChunkSize: 469, bleMaxMTU: 512,
+                                                 fragmentID: Data([1, 2, 3, 4, 5, 6, 7, 8]))!
+  for (i, f) in plan.fragmentPackets.enumerated() { print(name + ".fragment\(i)", hex(f.toBinaryData(padding: false)!)) }
+}
+let fixedSignature = Data(repeating: 0x55, count: 64)
+let varied = Data((0..<300).map { UInt8(($0 * 37) % 256) })
+emitFragments("fragments", BitchatPacket(type: 0x02, senderID: peerID, recipientID: nil, timestamp: ts + 5, payload: varied,
+                                         signature: fixedSignature, ttl: 7), maxChunk: 150)
+emitFragments("fragmentsV2", BitchatPacket(type: 0x11, senderID: peerID, recipientID: Data([1,2,3,4,5,6,7,8]), timestamp: ts + 6,
+                                           payload: varied, signature: fixedSignature, ttl: 6, version: 2,
+                                           route: [Data([9,9,9,9,9,9,9,9])]), maxChunk: 200)
