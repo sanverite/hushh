@@ -25,6 +25,12 @@ class MeshCore(
     /** Connected Links, by the adapter's ID. */
     private val links = mutableSetOf<String>()
 
+    /** The most bytes one write can carry on each Link; bigger packets go as fragments. */
+    private val writeSizes = mutableMapOf<String, Int>()
+
+    /** Packets of the types hushh shows, being rebuilt from their fragments. */
+    private val fragments = FragmentAssembler()
+
     /** The Peer at the other end of each Link: the sender of a verified announce that arrived on it unrelayed. */
     private val linkPeers = mutableMapOf<String, PeerId>()
 
@@ -45,7 +51,7 @@ class MeshCore(
     private val scheduledRelays = mutableMapOf<String, ScheduledRelay>()
 
     /** Packets sent to a Peer while this phone had no Link, with when they were sent. */
-    private val held = mutableListOf<Pair<Long, ByteArray>>()
+    private val held = mutableListOf<Pair<Long, Packet>>()
 
     /** Every Peer heard since launch. Memory only: nothing about Peers is ever written to storage. */
     private val peers = mutableMapOf<PeerId, PeerEntry>()
@@ -63,6 +69,7 @@ class MeshCore(
     fun tick(now: Long) {
         this.now = now
         held.removeAll { (sentAt, _) -> now - sentAt > HOLD_FOR }
+        fragments.expire(now)
         sendDueRelays()
         if (now >= nextSyncAt) {
             askForMissedBroadcasts()
@@ -75,16 +82,19 @@ class MeshCore(
         updateReachable()
     }
 
-    fun linkConnected(linkId: String) {
+    /** A Link came up; one write on it carries at most [writeSize] bytes. */
+    fun linkConnected(linkId: String, writeSize: Int = DEFAULT_WRITE_SIZE) {
         links += linkId
+        writeSizes[linkId] = writeSize
         announcePacket()?.let { radio(RadioCommand.Write(linkId, it)) }
-        for ((_, bytes) in held) radio(RadioCommand.Write(linkId, bytes))
+        for ((_, packet) in held) write(listOf(linkId), packet, packet.encode() ?: continue)
         held.clear()
         updateReachable()
     }
 
     fun linkDisconnected(linkId: String) {
         if (!links.remove(linkId)) return
+        writeSizes.remove(linkId)
         linkPeers.remove(linkId)
         syncAskedAt.remove(linkId)
         syncAnsweredAt.remove(linkId)
@@ -96,7 +106,10 @@ class MeshCore(
      * Types hushh does not show are only relayed; unknown types are dropped, as bitchat does.
      */
     fun bytesReceived(linkId: String, bytes: ByteArray) {
-        val packet = Packet.decode(bytes) ?: return
+        receive(linkId, Packet.decode(bytes) ?: return)
+    }
+
+    private fun receive(linkId: String, packet: Packet) {
         val sender = PeerId(packet.senderId)
         if (sender == self.peerId) return
         if (packet.type !in BITCHAT_TYPES) return
@@ -121,13 +134,17 @@ class MeshCore(
         if (packet.type == Packet.TYPE_ANNOUNCE) {
             if (!receiveAnnounce(linkId, packet)) return
             verified = true
+        } else if (packet.type == Packet.TYPE_FRAGMENT) {
+            // Fragments are unsigned: the packet they rebuild is checked like any other.
+            verified = false
+            reassemble(linkId, packet)
         } else {
             val signingKey = peers[sender]?.signingKey
             if (signingKey != null && !hasValidSignature(packet, signingKey)) return
             verified = signingKey != null
             val forMe = packet.recipientId?.let { PeerId(it) } == self.peerId
-            // A sync request is for the Mesh itself, not for Messaging.
-            val deliver = (forMe && packet.type != Packet.TYPE_REQUEST_SYNC) || (packet.type == Packet.TYPE_MESSAGE && packet.isBroadcast())
+            // Only what Messaging handles goes up: Noise packets for this phone, and Nearby posts.
+            val deliver = (forMe && packet.type in NOISE_TYPES) || (packet.type == Packet.TYPE_MESSAGE && packet.isBroadcast())
             if (verified && deliver) {
                 events(MeshEvent.PacketReceived(packet))
             }
@@ -144,6 +161,20 @@ class MeshCore(
         scheduleRelay(id, linkId, packet)
     }
 
+    /**
+     * Feeds a packet to [receive] once all its fragments are in, if hushh shows its type; other
+     * types are only relayed fragment by fragment (NFR-6). As bitchat, the rebuilt packet must be
+     * the type its fragments claimed, and it gets TTL 0: its fragments are what is relayed.
+     */
+    private fun reassemble(linkId: String, fragment: Packet) {
+        val claimedType = fragment.fragmentOriginalType() ?: return
+        // Another Peer's directed packet could never be delivered here, so it isn't worth the memory.
+        val forMe = fragment.recipientId?.let { PeerId(it) } == self.peerId
+        if (claimedType !in REASSEMBLED_TYPES || !(forMe || fragment.isBroadcast())) return
+        val packet = Packet.decode(fragments.add(fragment, now) ?: return) ?: return
+        if (packet.type == claimedType) receive(linkId, packet.copy(ttl = 0))
+    }
+
     /** Signs a broadcast of [type] carrying [payload], sends it on the Links [linksFor] picks and returns it. */
     fun sendBroadcast(type: Int, payload: ByteArray): Packet? {
         val packet = signed(Packet(type, self.peerId.toBytes(), now, payload)) ?: return null
@@ -151,7 +182,7 @@ class MeshCore(
         val id = packet.id().toHex()
         seen.add(id, now)
         catchUp.add(packet, now)
-        for (link in linksFor(packet, id, except = null)) radio(RadioCommand.Write(link, bytes))
+        write(linksFor(packet, id, except = null), packet, bytes)
         return packet
     }
 
@@ -182,15 +213,16 @@ class MeshCore(
         answered += now
         for (stored in catchUp.fresh(now)) {
             if (!request.wants(stored.id, stored.packet)) continue
-            val bytes = stored.packet.copy(ttl = 0, isRsr = true).encode() ?: continue
-            radio(RadioCommand.Write(linkId, bytes))
+            val reply = stored.packet.copy(ttl = 0, isRsr = true)
+            write(listOf(linkId), reply, reply.encode() ?: continue)
         }
     }
 
     /**
      * Signs [payload] of [type] for the Peer [to], sends it and returns it. It goes on the Peer's Link
      * if there is one, else along the [shortestPath] (as a v2 packet), else on every Link. With no
-     * Link it is held for [HOLD_FOR] and sent on the first Link that comes up.
+     * Link it is held for [HOLD_FOR] and sent on the first Link that comes up. Like everything sent,
+     * it goes as fragments on a Link it doesn't fit in one write.
      */
     fun sendToPeer(to: PeerId, type: Int, payload: ByteArray): Packet? {
         val route = if (links.isEmpty() || to in linkPeers.values || !routeAllowed(to)) null else shortestPath(to)
@@ -202,8 +234,8 @@ class MeshCore(
         val bytes = packet.encode() ?: return null
         val id = packet.id().toHex()
         seen.add(id, now)
-        if (links.isEmpty()) held += now to bytes
-        for (link in linksFor(packet, id, except = null)) radio(RadioCommand.Write(link, bytes))
+        if (links.isEmpty()) held += now to packet
+        write(linksFor(packet, id, except = null), packet, bytes)
         return packet
     }
 
@@ -251,18 +283,21 @@ class MeshCore(
 
     /**
      * Schedules [packet] to go on with TTL − 1 (see [linksFor]), unless it was for this phone or has
-     * run out of hops. In a dense spot a broadcast's TTL is capped first. As bitchat, a broadcast
-     * Relay waits longer with more Links; a directed one waits 20–60 ms, a Noise handshake 10–35 ms.
+     * run out of hops. As bitchat's `RelayController`: a Noise handshake waits 10–35 ms and a directed
+     * packet of [FAST_DIRECTED_TYPES] 20–60 ms, with no TTL cap. Anything else has its TTL capped in
+     * a dense spot; a fragment then waits 8–25 ms, and the rest longer with more Links.
      */
     private fun scheduleRelay(id: String, fromLink: String, packet: Packet) {
         if (packet.type == Packet.TYPE_REQUEST_SYNC) return // link-local in bitchat
         if (packet.recipientId?.let { PeerId(it) } == self.peerId) return
         var ttl = minOf(packet.ttl, Packet.TTL)
         if (ttl <= 1) return
-        if (links.size >= DENSE_LINKS && packet.isBroadcast()) ttl = minOf(ttl, DENSE_TTL)
+        val fastDirected = !packet.isBroadcast() && packet.type in FAST_DIRECTED_TYPES
+        if (links.size >= DENSE_LINKS && !fastDirected && packet.type != TYPE_NOISE_HANDSHAKE) ttl = minOf(ttl, DENSE_TTL)
         val delay = when {
             packet.type == TYPE_NOISE_HANDSHAKE -> Random.nextLong(10, 36)
-            !packet.isBroadcast() -> Random.nextLong(20, 61)
+            fastDirected -> Random.nextLong(20, 61)
+            packet.type == Packet.TYPE_FRAGMENT -> Random.nextLong(8, 26)
             else -> broadcastDelay()
         }
         scheduledRelays[id] = ScheduledRelay(now + delay, fromLink, packet.copy(ttl = ttl - 1))
@@ -281,21 +316,37 @@ class MeshCore(
         for ((id, relay) in due) {
             scheduledRelays.remove(id)
             val bytes = relay.packet.encode() ?: continue
-            for (link in linksFor(relay.packet, id, except = relay.fromLink)) radio(RadioCommand.Write(link, bytes))
+            write(linksFor(relay.packet, id, except = relay.fromLink), relay.packet, bytes)
         }
+    }
+
+    /**
+     * Writes [packet] ([bytes] encoded) on [to]. If it is bigger than the smallest of their write
+     * sizes it goes as fragments, the same set on each Link, as bitchat. Fragments are never split again.
+     */
+    private fun write(to: List<String>, packet: Packet, bytes: ByteArray) {
+        if (to.isEmpty()) return
+        val writeSize = to.minOf { writeSizes[it] ?: DEFAULT_WRITE_SIZE }
+        val parts = if (bytes.size <= writeSize || packet.type == Packet.TYPE_FRAGMENT) listOf(bytes) else {
+            packet.fragments(packet.fragmentChunkSize(writeSize)).mapNotNull { it.encode() }
+        }
+        for (part in parts) for (link in to) radio(RadioCommand.Write(link, part))
     }
 
     /**
      * The Links a packet goes on, as bitchat's `BLEFanoutSelector`: a broadcast goes to a subset of
      * about log2 of the Links, the same for every copy of a packet. Neighbours' Relays reach the rest.
-     * A directed packet goes only on its recipient's Link when it has one, else on every Link.
+     * A directed packet goes only on the next hop's Link when there is one (nowhere if that is the
+     * Link it came in on), else on every Link.
      */
     @OptIn(ExperimentalUnsignedTypes::class)
     private fun linksFor(packet: Packet, id: String, except: String?): List<String> {
         val allowed = links.filter { it != except }
         if (!packet.isBroadcast()) {
             val next = nextHop(packet)
-            return allowed.firstOrNull { linkPeers[it] == next }?.let(::listOf) ?: allowed
+            val toNext = links.filter { linkPeers[it] == next }
+            if (toNext.isEmpty()) return allowed
+            return toNext.firstOrNull { it != except }?.let(::listOf) ?: emptyList()
         }
         if (packet.type in EVERY_LINK_TYPES) return allowed
         val count = allowed.size
@@ -422,6 +473,22 @@ class MeshCore(
 
         /** bitchat's noiseHandshake: relayed faster than other directed packets, so sessions set up quickly. */
         const val TYPE_NOISE_HANDSHAKE = 0x10
+        const val TYPE_NOISE_ENCRYPTED = 0x11
+
+        /** A Link's write size until the adapter reports one: bitchat's default fragment size plus framing. */
+        const val DEFAULT_WRITE_SIZE = 512
+
+        /** noiseHandshake and noiseEncrypted: the only packets for this phone that go up to Messaging. */
+        val NOISE_TYPES = setOf(TYPE_NOISE_HANDSHAKE, TYPE_NOISE_ENCRYPTED)
+
+        /** Types hushh shows, so rebuilds from fragments: Nearby posts, Noise packets and Group messages. */
+        val REASSEMBLED_TYPES = setOf(Packet.TYPE_MESSAGE, TYPE_NOISE_HANDSHAKE, TYPE_NOISE_ENCRYPTED, Packet.TYPE_GROUP_MESSAGE)
+
+        /**
+         * Directed types bitchat relays in 20–60 ms with no TTL cap: noiseEncrypted, courierEnvelope,
+         * ping, pong, nostrCarrier and fragment.
+         */
+        val FAST_DIRECTED_TYPES = setOf(TYPE_NOISE_ENCRYPTED, 0x04, 0x26, 0x27, 0x28, Packet.TYPE_FRAGMENT)
 
         /** Packets more than 2 minutes from our clock are dropped. */
         const val MAX_CLOCK_SKEW = 120_000L
