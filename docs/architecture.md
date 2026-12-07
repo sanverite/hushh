@@ -167,7 +167,7 @@ All Mesh state is held in memory only. It is lost when the app is killed and reb
 | Link | link ID, role (we connected out, or they connected in), bound Peer ID, write size limit, signal strength, connected at | Send a packet on one Link or all; exclude the Link a packet arrived on; collapse two Links to the same Peer into one for sending |
 | Peer entry | Peer ID, Nickname, Noise public key, signing public key (pinned at first valid announce), last heard, its announced neighbours (≤ 10), when it last showed it decodes v2 packets | Verify a packet's sender; count reachable Peers (FR-2); look up a Peer's keys for Direct Messages; shortest path to a Peer for a source route |
 | Packet ID cache | 16-byte packet ID, first seen | "Have I seen this?" on every received packet |
-| Catch-up store | packet ID, packet bytes, type, received at | Build the catch-up filter for a neighbour; return packets it is missing |
+| Catch-up store | packet ID, packet, payload size (ages by the packet's timestamp) | Build the catch-up filter for a neighbour; return packets it is missing |
 | Fragment assembly | sender, fragment ID, total, fragments received, started at | Reassemble a packet larger than a Link's write size |
 
 - **Packet ID**: the first 16 bytes of SHA-256 over type, sender ID, timestamp (big-endian) and payload, the ID bitchat uses for catch-up. It is the key for both the Packet ID cache and the catch-up store. TTL is not part of it, so a relayed copy has the same ID.

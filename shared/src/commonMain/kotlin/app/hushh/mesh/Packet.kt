@@ -102,6 +102,7 @@ data class Packet(
         const val TYPE_ANNOUNCE = 0x01
         const val TYPE_MESSAGE = 0x02
         const val TYPE_REQUEST_SYNC = 0x21
+        const val TYPE_GROUP_MESSAGE = 0x25
 
         /** Hops a packet may travel from its origin. */
         const val TTL = 7
@@ -183,7 +184,7 @@ data class Packet(
         /** Largest payload accepted per packet type, as in bitchat's `PacketPayloadLimits`. */
         private fun maxPayloadBytes(type: Int): Long = when (type) {
             0x22, 0x11 -> MAX_FRAMED_FILE_BYTES // fileTransfer, noiseEncrypted
-            0x02, 0x25 -> 128L * 1024 // message, groupMessage
+            TYPE_MESSAGE, TYPE_GROUP_MESSAGE -> 128L * 1024
             0x04, 0x28 -> 64L * 1024 // courierEnvelope, nostrCarrier
             0x21 -> 8L * 1024 // requestSync
             0x20 -> 1_280 // fragment

@@ -33,3 +33,20 @@ let long = Data(String(repeating: "Nearby is public. ", count: 20).utf8)
 emit("compressed", BitchatPacket(type: 0x02, senderID: peerID, recipientID: nil, timestamp: ts + 2, payload: long, signature: nil, ttl: 7))
 emit("v2", BitchatPacket(type: 0x02, senderID: peerID, recipientID: Data([1,2,3,4,5,6,7,8]), timestamp: ts + 3, payload: Data("v2 hi".utf8), signature: nil, ttl: 3, version: 2, route: [Data([9,9,9,9,9,9,9,9])]))
 emit("padded", BitchatPacket(type: 0x02, senderID: peerID, recipientID: nil, timestamp: ts + 4, payload: Data("pad me".utf8), signature: nil, ttl: 7), padding: true)
+
+// Catch-up sync: bitchat's GCS filter over packet IDs (newest first) in a REQUEST_SYNC payload, built
+// as GossipSyncManager.buildGcsPayload does (400 bytes, 1% false positives, at most 1,000 IDs).
+func syncPayload(_ candidates: [(id: Data, timestamp: UInt64)]) -> Data {
+  let types = SyncTypeFlags.publicMessages.union(.groupMessage)
+  let sorted = candidates.sorted { $0.timestamp > $1.timestamp }
+  let p = GCSFilter.deriveP(targetFpr: 0.01)
+  let takeN = min(sorted.count, min(GCSFilter.estimateMaxElements(sizeBytes: 400, p: p), 1000))
+  let params = GCSFilter.buildFilter(ids: sorted.prefix(takeN).map { $0.id }, maxBytes: 400, targetFpr: 0.01)
+  let covered = params.includedCount
+  let since: UInt64? = (covered < sorted.count && covered > 0) ? sorted[covered - 1].timestamp : nil
+  return RequestSyncPacket(p: params.p, m: params.m, data: params.data, types: types, sinceTimestamp: since).encode()
+}
+let goldenIds = ["b57819ab9d65da1e297e711ed9d84749", "8ad438b35414effe43b3cee4140d110f", "a9b8462c707889e5b29161372b20570d",
+                 "10fba58367d067b8baf1655e75ed7ab2", "1f4b8327e66b48c563c8f699786238be"]
+print("sync.small", hex(syncPayload(goldenIds.enumerated().map { (Data(hexString: $0.element)!, ts + UInt64($0.offset)) })))
+print("sync.big", hex(syncPayload((0..<400).map { i in (Data([UInt8(i >> 8), UInt8(i & 0xFF)] + [UInt8](repeating: 0xAB, count: 14)), ts - UInt64(i)) })))
