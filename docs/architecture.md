@@ -239,9 +239,9 @@ One store holds everything that survives a restart: the own Identity, Known Iden
 
 ### Mesh
 
-The Mesh is a best-effort, crypto-agnostic carrier. It owns Links, Relay, routing, fragments, the catch-up store and the Peer table. Identity (#25) gives it one capability, verifying an Ed25519 signature; Noise handshakes and encrypted packets addressed to this phone pass through it as opaque bytes, so a Relay bug cannot touch keys (NFR-1, FR-5).
+The Mesh is a best-effort, crypto-agnostic carrier. It owns Links, Relay, routing, fragments, the catch-up store and the Peer table. Identity (#25) gives it two functions, signing what this phone originates and verifying an Ed25519 signature, and keeps the private key; Noise handshakes and encrypted packets addressed to this phone pass through it as opaque bytes, so a Relay bug cannot touch keys (NFR-1, FR-5).
 
-Interface to the rest of the app: **send broadcast**, **send to Peer**, **packet received for this phone**, **Peer reachable / gone**, **Peer count**.
+Interface to the rest of the app: **send broadcast**, **send to Peer**, **packet received for this phone**, **Peer reachable / gone**, **Peer count**. Only what Messaging handles goes up as **packet received**: verified Nearby posts, and Noise handshakes and encrypted packets addressed to this phone (including ones rebuilt from fragments). Sync requests, raw fragments and other bitchat-only types stay in the Mesh.
 
 | Path | Delivery | How |
 |---|---|---|
@@ -254,7 +254,17 @@ The Mesh never acknowledges or retries per hop: bitchat relays would not send th
 
 **Links** (NFR-3, NFR-8, NFR-6): each phone advertises and scans. It holds at most 6 outgoing Links (bitchat's cap) and accepts at most 6 incoming, dropping the weakest when full; the cap is checked on a low-end Android phone in field tests. Two Links to the same Peer collapse to one for sending.
 
-**Relay damping** (NFR-8, NFR-3), copied from bitchat iOS (C-3): with ≥ 6 Links a relayed broadcast's TTL is capped at 5; each Relay waits a random 10–40 ms (≤ 2 Links) up to 100–220 ms (≥ 10 Links); a scheduled Relay is cancelled when a copy arrives from another neighbour first (> 2 Links); and a broadcast goes to a subset of Links chosen deterministically from its packet ID. Fragments, announces and directed packets skip the subset.
+**Relay damping** (NFR-8, NFR-3), copied from bitchat iOS's `RelayController` and `BLEFanoutSelector` (C-3):
+
+- **TTL**: with ≥ 6 Links a relayed packet's TTL is capped at 5, except Noise handshakes and bitchat's fast directed types (below).
+- **Delay**: a Noise handshake waits 10–35 ms. A directed noiseEncrypted, courierEnvelope, ping, pong, nostrCarrier or fragment waits 20–60 ms. A broadcast fragment waits 8–25 ms. Everything else, including other directed types, waits 10–40 ms (≤ 2 Links) up to 100–220 ms (≥ 10 Links).
+- **Cancelling**: a scheduled broadcast Relay is cancelled when a copy arrives from another neighbour first (> 2 Links), except for fragments, nostrCarrier and voiceFrame, which catch-up cannot repair.
+- **Subset**: a broadcast goes to a subset of about log2 of the Links, chosen deterministically from its packet ID. Announces, fragments, sync requests, nostrCarrier and voiceFrame go on every Link.
+- **Directed packets** go only on the next hop's Link when there is one, and nowhere if that is the Link they arrived on; otherwise on every Link.
+
+**Fragments** (NFR-6, NFR-1, NFR-4): a packet bigger than the smallest write size of the Links it goes on is split into bitchat fragments, the same set on each Link. This covers own sends, Relays, catch-up replies and held packets; fragments are never split again. Until the radio adapter reports a Link's write size it counts as 512 bytes. Only fragments of types hushh shows (Nearby posts, Noise packets, Group messages), broadcast or addressed to this phone, are reassembled; the rebuilt packet must be the type its fragments claimed, passes the same timestamp, signature and duplicate checks as any packet, and gets TTL 0 so it is never relayed whole. All other fragments are relayed one by one. Fragments are unsigned, so they are never delivered or stored for catch-up themselves; limits are under Failure modes.
+
+**Catch-up sync** (NFR-2, FR-14), as bitchat iOS's `GossipSyncManager`: every 15 s the Peer on each Link gets a signed sync request (TTL 0, never relayed) carrying a Golomb-Rice filter of the packet IDs we hold (400 bytes, 1% false positives, with a `since` cursor when they don't all fit). It sends back what the filter lacks, as TTL 0 replies flagged so they are not relayed. A phone answers only the signed Peer bound to that Link, at most 8 times per 30 s. A reply older than the ± 120 s clock window is accepted only from a Link we asked in the last 30 s, and never from the future.
 
 ### Identity and crypto
 
