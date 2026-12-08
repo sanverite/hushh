@@ -5,7 +5,7 @@ date: 2026-12-04
 
 # The Mesh is a best-effort, crypto-agnostic carrier
 
-bitchat iOS runs Noise sessions, delivery acknowledgements and relaying inside one Bluetooth service. hushh splits them: the Mesh moves packets without retrying per hop and without holding any key, verifying signatures through a function Identity gives it; Messaging owns end-to-end retries and receipts, and Identity owns Noise sessions. A Relay bug then cannot leak a key, and retries live in one place.
+bitchat iOS runs Noise sessions, delivery acknowledgements and relaying inside one Bluetooth service. hushh splits them: the Mesh moves packets without retrying per hop and without holding any key, signing what it originates and verifying signatures through two functions Identity gives it; Messaging owns end-to-end retries and receipts, and Identity owns Noise sessions. A Relay bug then cannot leak a key, and retries live in one place.
 
 **Requirements**: NFR-1, FR-5, NFR-2, NFR-5, NFR-4 (docs/architecture.md)
 

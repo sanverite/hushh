@@ -11,7 +11,7 @@ No maintained Noise library runs on both iOS and Android. We therefore use libso
 
 ## Considered Options
 
-- **libsodium, Noise written once**: one audited implementation of every primitive on both platforms; the same library also seals the store (ADR-0007). The Noise state machine is about 400 lines and is checked against the published Noise test vectors, because a mismatch fails silently on the wire (NFR-4).
+- **libsodium, Noise written once**: one audited implementation of every primitive on both platforms; the same library also seals the store (ADR-0007). The Noise state machine is under 300 lines (`identity/Noise.kt`) and is checked against the published Noise test vectors (cacophony's), because a mismatch fails silently on the wire (NFR-4).
 - **Each platform's native crypto (CryptoKit, Tink or BouncyCastle)**: rejected; two implementations of every call and of Noise, two places to drift from bitchat.
 - **A Noise library**: rejected; noise-java is Java-only and nothing maintained covers iOS.
 
