@@ -13,6 +13,10 @@ kotlin {
         minSdk = 26
         androidResources { enable = true }
         withHostTest {}
+        // The shared tests also run on a phone, e.g. the performance test (#49) on a 2 GB Android phone.
+        withDeviceTestBuilder { sourceSetTreeName = "test" }.configure {
+            instrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        }
     }
 
     listOf(iosArm64(), iosSimulatorArm64()).forEach {
@@ -45,6 +49,9 @@ kotlin {
         // phone builds of the native library, so add the desktop builds from the JVM artifact.
         getByName("androidHostTest").dependencies {
             runtimeOnly(libs.libsodium.jvm)
+        }
+        getByName("androidDeviceTest").dependencies {
+            implementation(libs.androidx.test.runner)
         }
     }
 }

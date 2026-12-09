@@ -78,7 +78,7 @@ unique traffic  = 1,000 × 0.011 × 512 B ≈ 5.7 KB/s
 through radio   = 5.7 KB/s × 5 links    ≈ 28 KB/s
 ```
 
-Practical BLE throughput is roughly 5–20 KB/s per link. The normal case fits with headroom. A 1,000-Peer burst is at the edge of a link's capacity, so deduplication, dropping old packets under load and per-Peer rate limits are required (NFR-8).
+Practical BLE throughput is roughly 5–20 KB/s per link. The normal case fits with headroom. A 1,000-Peer burst is at the edge of a link's capacity, so deduplication, dropping old packets under load and per-Peer rate limits are required (NFR-8). `MeshPerformanceTest` feeds the real core 10× the burst, 500 packets/s with each Link's radio at 20 KB/s, and checks it stays within 20% of one core and under its memory caps; run it on a phone with `./gradlew :shared:connectedAndroidDeviceTest`.
 
 **Groups**: a Group message is flooded once whatever the Group's size, so member count does not change message load. Only a key change costs one Noise packet per member, at most 64. The creation cap is therefore 64, the same as bitchat.
 
