@@ -6,7 +6,8 @@ import kotlin.random.Random
 /**
  * The Mesh core: a single-threaded state machine that moves packets between Links.
  *
- * In: Link events, bytes received on a Link, [tick] with the current time, [sendBroadcast] and [sendToPeer].
+ * In: radio on or off, devices found by scanning, Link events, bytes received on a Link, [tick] with
+ * the current time, [sendBroadcast] and [sendToPeer].
  * Out: [RadioCommand]s to [radio] and [MeshEvent]s to [events].
  *
  * It never reads the clock (time arrives only through [tick]) and holds no private key: it signs
@@ -22,8 +23,23 @@ class MeshCore(
     /** The time of the last [tick], in milliseconds since the epoch. */
     private var now = 0L
 
-    /** Connected Links, by the adapter's ID. */
+    /** Connected Links, by the adapter's ID, in the order they came up. */
     private val links = mutableSetOf<String>()
+
+    /** Links the other device opened to us; every other Link is one we connected out. */
+    private val incoming = mutableSetOf<String>()
+
+    /** The last signal strength (RSSI, dBm) heard from each Link's device, where the adapter knows it. */
+    private val signal = mutableMapOf<String, Int>()
+
+    /** Devices we asked to connect to, with when we asked. A Link we connect out to has the device's ID. */
+    private val connecting = mutableMapOf<String, Long>()
+    private var lastConnectAt = Long.MIN_VALUE / 2
+
+    /** Devices not to connect to until the time given. */
+    private val ignoredUntil = mutableMapOf<String, Long>()
+
+    private var radioOn = true
 
     /** The most bytes one write can carry on each Link; bigger packets go as fragments. */
     private val writeSizes = mutableMapOf<String, Int>()
@@ -68,6 +84,7 @@ class MeshCore(
     /** Advances time: sends Relays and the announce when due, and drops Peers that went silent. */
     fun tick(now: Long) {
         this.now = now
+        timeOutConnects()
         held.removeAll { (sentAt, _) -> now - sentAt > HOLD_FOR }
         fragments.expire(now)
         sendDueRelays()
@@ -76,14 +93,81 @@ class MeshCore(
             nextSyncAt = now + SYNC_EVERY
         }
         if (now >= nextAnnounceAt) {
-            announcePacket()?.let { radio(RadioCommand.WriteAll(it)) }
+            announcePacket()?.let { for (link in sendingLinks(except = null)) radio(RadioCommand.Write(link, it)) }
             nextAnnounceAt = now + announceInterval()
         }
         updateReachable()
     }
 
-    /** A Link came up; one write on it carries at most [writeSize] bytes. */
-    fun linkConnected(linkId: String, writeSize: Int = DEFAULT_WRITE_SIZE) {
+    /**
+     * Bluetooth turned on or off, or permission was granted or revoked. Off drops every Link, so the
+     * Peer count reads 0; on asks the adapter to advertise and scan, and announces on the next [tick].
+     */
+    fun radioChanged(on: Boolean) {
+        radioOn = on
+        events(MeshEvent.Radio(on))
+        if (on) {
+            radio(RadioCommand.Start)
+            nextAnnounceAt = now
+            return
+        }
+        for (device in connecting.keys) radio(RadioCommand.Disconnect(device))
+        connecting.clear()
+        for (link in links.toList()) linkDisconnected(link)
+    }
+
+    /**
+     * A scan found [deviceId], advertising the Mesh's service at [rssi] dBm. Connects to it while
+     * fewer than [MAX_OUTGOING] Links are out or connecting; when full, only if it is at least
+     * [STRONGER_BY] dB stronger than the weakest Link out, which is then dropped. Connects go at
+     * most one per [CONNECT_EVERY], as bitchat. A device already linked just updates its signal.
+     */
+    fun deviceFound(deviceId: String, rssi: Int) {
+        if (deviceId in links) signal[deviceId] = rssi
+        if (!radioOn || deviceId in links || deviceId in connecting) return
+        if (now < (ignoredUntil[deviceId] ?: 0) || now - lastConnectAt < CONNECT_EVERY) return
+        if (outgoingCount() >= MAX_OUTGOING) {
+            val weakest = links.filter { it !in incoming }.minByOrNull { signal[it] ?: Int.MIN_VALUE } ?: return
+            if (rssi < (signal[weakest] ?: Int.MIN_VALUE) + STRONGER_BY) return
+            drop(weakest, ignoreFor = IGNORE_AFTER_WEAK_DROP)
+        }
+        connecting[deviceId] = now
+        lastConnectAt = now
+        signal[deviceId] = rssi
+        radio(RadioCommand.Connect(deviceId))
+    }
+
+    /**
+     * A Link came up; one write on it carries at most [writeSize] bytes. It must be reported before
+     * any bytes arrive on it. A Link we connected out has the device's ID; an incoming Link needs an
+     * ID no outgoing Link can have, since one device may hold a Link each way.
+     *
+     * A Link that comes up while the radio is off, or that we didn't ask for from a device we are
+     * ignoring (a connect that came up after it timed out, a device we just dropped connecting back
+     * in), is disconnected. When [MAX_INCOMING] Links are already in, the weakest of them and this
+     * one is dropped; a signal the adapter doesn't know counts as weakest, and on a tie this one goes.
+     */
+    fun linkConnected(linkId: String, writeSize: Int = DEFAULT_WRITE_SIZE, incoming: Boolean = false, rssi: Int? = null) {
+        val asked = connecting.remove(linkId) != null
+        if (!radioOn || (!asked && now < (ignoredUntil[linkId] ?: 0))) {
+            signal.remove(linkId)
+            radio(RadioCommand.Disconnect(linkId))
+            return
+        }
+        if (rssi != null) signal[linkId] = rssi
+        if (incoming) {
+            val others = links.filter { it in this.incoming && it != linkId }
+            if (others.size >= MAX_INCOMING) {
+                val weakest = others.minBy { signal[it] ?: Int.MIN_VALUE }
+                if ((signal[linkId] ?: Int.MIN_VALUE) <= (signal[weakest] ?: Int.MIN_VALUE)) {
+                    signal.remove(linkId)
+                    radio(RadioCommand.Disconnect(linkId))
+                    return
+                }
+                drop(weakest, ignoreFor = IGNORE_AFTER_WEAK_DROP)
+            }
+            this.incoming += linkId
+        }
         links += linkId
         writeSizes[linkId] = writeSize
         announcePacket()?.let { radio(RadioCommand.Write(linkId, it)) }
@@ -92,8 +176,13 @@ class MeshCore(
         updateReachable()
     }
 
+    /** A Link went down, or a connect we asked for failed. The device is ignored for a few seconds. */
     fun linkDisconnected(linkId: String) {
+        if (connecting.remove(linkId) != null) signal.remove(linkId)
+        ignore(linkId, IGNORE_AFTER_DISCONNECT)
         if (!links.remove(linkId)) return
+        incoming.remove(linkId)
+        signal.remove(linkId)
         writeSizes.remove(linkId)
         linkPeers.remove(linkId)
         syncAskedAt.remove(linkId)
@@ -101,11 +190,38 @@ class MeshCore(
         updateReachable()
     }
 
+    /** Connects that got no Link in [CONNECT_TIMEOUT] are cancelled, and the device is ignored for a while. */
+    private fun timeOutConnects() {
+        for ((device, askedAt) in connecting.toList()) {
+            if (now - askedAt < CONNECT_TIMEOUT) continue
+            connecting.remove(device)
+            signal.remove(device)
+            ignore(device, IGNORE_AFTER_TIMEOUT)
+            radio(RadioCommand.Disconnect(device))
+        }
+    }
+
+    private fun outgoingCount() = connecting.size + links.count { it !in incoming }
+
+    /** Asks the adapter to drop [linkId]; its device is ignored for [ignoreFor] once it is down. */
+    private fun drop(linkId: String, ignoreFor: Long) {
+        ignore(linkId, ignoreFor)
+        radio(RadioCommand.Disconnect(linkId))
+        linkDisconnected(linkId)
+    }
+
+    private fun ignore(deviceId: String, millis: Long) {
+        ignoredUntil[deviceId] = maxOf(ignoredUntil[deviceId] ?: 0, now + millis)
+        ignoredUntil.entries.removeAll { it.value <= now }
+    }
+
     /**
      * Checks a packet, delivers it if it is for this phone, and relays it once (FR-5).
      * Types hushh does not show are only relayed; unknown types are dropped, as bitchat does.
      */
     fun bytesReceived(linkId: String, bytes: ByteArray) {
+        // Bytes still arriving on a Link we dropped, or before the adapter reported it, are ignored.
+        if (linkId !in links) return
         receive(linkId, Packet.decode(bytes) ?: return)
     }
 
@@ -193,7 +309,8 @@ class MeshCore(
     private fun askForMissedBroadcasts() {
         if (linkPeers.isEmpty()) return
         val request = SyncRequest.of(catchUp.fresh(now).map { it.id to it.packet.timestamp }).encode()
-        for ((link, peer) in linkPeers) {
+        for (link in sendingLinks(except = null)) {
+            val peer = linkPeers[link] ?: continue
             val packet = signed(Packet(Packet.TYPE_REQUEST_SYNC, self.peerId.toBytes(), now, request, ttl = 0, recipientId = peer.toBytes()))
             radio(RadioCommand.Write(link, packet?.encode() ?: continue))
             syncAskedAt[link] = now
@@ -274,8 +391,6 @@ class MeshCore(
             neighbours = announcement.neighbours.toSet() - peerId,
             spokeV2At = if (announcement.hasCapabilities) now else peers[peerId]?.spokeV2At,
         )
-        // The other side's announce can arrive before our adapter reports the link.
-        links += linkId
         if (packet.ttl >= Packet.TTL) linkPeers[linkId] = peerId
         updateReachable()
         return true
@@ -341,18 +456,27 @@ class MeshCore(
      */
     @OptIn(ExperimentalUnsignedTypes::class)
     private fun linksFor(packet: Packet, id: String, except: String?): List<String> {
-        val allowed = links.filter { it != except }
+        val allowed = sendingLinks(except)
         if (!packet.isBroadcast()) {
             val next = nextHop(packet)
             val toNext = links.filter { linkPeers[it] == next }
             if (toNext.isEmpty()) return allowed
-            return toNext.firstOrNull { it != except }?.let(::listOf) ?: emptyList()
+            return if (except in toNext) emptyList() else listOf(toNext.first())
         }
         if (packet.type in EVERY_LINK_TYPES) return allowed
         val count = allowed.size
         // Bit length of count − 1, plus one: ceil(log2(count)) + 1, as bitchat.
         val size = if (count <= FEW_LINKS) count else minOf(count, 33 - (count - 1).countLeadingZeroBits())
         return allowed.sortedBy { Hash.sha256("$id::$it".encodeToByteArray().asUByteArray()).asByteArray().toHex() }.take(size)
+    }
+
+    /**
+     * Every Link but [except], with two Links to the same Peer collapsed to the first that came up.
+     * The Peer on [except] already has the packet, so none of its Links count.
+     */
+    private fun sendingLinks(except: String?): List<String> {
+        val from = except?.let { linkPeers[it] }
+        return links.filter { it != except && (from == null || linkPeers[it] != from) }.distinctBy { linkPeers[it] ?: it }
     }
 
     /**
@@ -451,6 +575,20 @@ class MeshCore(
     private companion object {
         const val REACHABLE_FOR = 60_000L
 
+        /** Links we connect out, and Links other devices open to us, as bitchat's central cap. */
+        const val MAX_OUTGOING = 6
+        const val MAX_INCOMING = 6
+
+        /** A new device must beat the weakest Link by this much to replace it, so two similar ones don't swap back and forth. */
+        const val STRONGER_BY = 10
+
+        /** As bitchat: connects at most every 0.5 s, time out after 8 s; then the device is ignored 15 s. */
+        const val CONNECT_EVERY = 500L
+        const val CONNECT_TIMEOUT = 8_000L
+        const val IGNORE_AFTER_TIMEOUT = 15_000L
+        const val IGNORE_AFTER_DISCONNECT = 3_000L
+        const val IGNORE_AFTER_WEAK_DROP = 30_000L
+
         const val SYNC_EVERY = 15_000L
         const val SYNC_REPLY_WITHIN = 30_000L
         const val SYNC_ANSWER_WINDOW = 30_000L
@@ -542,8 +680,16 @@ class LocalPeer(
 
 /** What the Mesh core asks the radio adapter to do. */
 sealed interface RadioCommand {
+    /** Advertise the Mesh's service and scan for it. */
+    data object Start : RadioCommand
+
+    /** Connect out to a device found by scanning; the Link that comes up has [deviceId] as its ID. */
+    data class Connect(val deviceId: String) : RadioCommand
+
+    /** Drop a Link, or cancel a connect that hasn't come up. */
+    data class Disconnect(val linkId: String) : RadioCommand
+
     class Write(val linkId: String, val bytes: ByteArray) : RadioCommand
-    class WriteAll(val bytes: ByteArray) : RadioCommand
 }
 
 /** What the Mesh core reports to the rest of the app. */
@@ -553,6 +699,9 @@ sealed interface MeshEvent {
     data class PeerReachable(val peer: Peer) : MeshEvent
     data class PeerGone(val peerId: PeerId) : MeshEvent
     data class PeerCount(val count: Int) : MeshEvent
+
+    /** Bluetooth is on and allowed, or not. While off the Mesh has no Links and no Peers. */
+    data class Radio(val on: Boolean) : MeshEvent
 }
 
 data class Peer(val id: PeerId, val nickname: String)

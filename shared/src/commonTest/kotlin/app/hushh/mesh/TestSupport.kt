@@ -37,30 +37,39 @@ class TestPhone(nickname: String, val identity: Identity = Identity.generate()) 
 
     val state get() = feed.state.value
 
+    private val linksUp = mutableSetOf<String>()
+
+    /** Reports [link] as up, once. */
+    fun linkUp(link: String) {
+        if (linksUp.add(link)) core.linkConnected(link)
+    }
+
+    /** [bytes] arrive on [link]. Like a real adapter, reports the Link first if it hasn't yet. */
+    fun receive(link: String, bytes: ByteArray) {
+        linkUp(link)
+        core.bytesReceived(link, bytes)
+    }
+
     fun post(text: String) = feed.post(core, text)
 }
 
 fun Packet.signedBy(identity: Identity) = copy(signature = identity.sign(bytesForSigning()!!))
 
+/** The bytes of a write; these tests' cores send nothing else. */
 val RadioCommand.bytes: ByteArray
-    get() = when (this) {
-        is RadioCommand.Write -> bytes
-        is RadioCommand.WriteAll -> bytes
-    }
+    get() = (this as RadioCommand.Write).bytes
 
 /** Phones wired along [edges]; phone i reaches phone j on its Link "i-j", so no two phones share a Link ID. */
 class TestMesh(size: Int, edges: List<Pair<Int, Int>>) {
     val phones = List(size) { TestPhone("phone-$it") }
-    private val neighbours = List(size) { mutableListOf<Int>() }
 
     init {
         phones.forEachIndexed { i, phone ->
             phone.radio = { command ->
-                val targets = when (command) {
-                    is RadioCommand.Write -> listOf(command.linkId.substringAfter("-").toInt())
-                    is RadioCommand.WriteAll -> neighbours[i]
+                if (command is RadioCommand.Write) {
+                    val j = command.linkId.substringAfter("-").toInt()
+                    phones[j].receive("$j-$i", command.bytes)
                 }
-                for (j in targets) phones[j].core.bytesReceived("$j-$i", command.bytes)
             }
         }
         for ((a, b) in edges) connect(a, b)
@@ -74,10 +83,8 @@ class TestMesh(size: Int, edges: List<Pair<Int, Int>>) {
 
     /** Brings up a Link between phones [a] and [b]. */
     fun connect(a: Int, b: Int) {
-        neighbours[a] += b
-        neighbours[b] += a
-        phones[a].core.linkConnected("$a-$b")
-        phones[b].core.linkConnected("$b-$a")
+        phones[a].linkUp("$a-$b")
+        phones[b].linkUp("$b-$a")
     }
 
     /** Ticks every phone in 10 ms steps for [millis], by default long enough for every scheduled Relay. */
