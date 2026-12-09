@@ -63,8 +63,9 @@ class MeshCatchUpTest {
     fun atMost1000PostsAreKeptOldestDroppedFirst() = withSodium {
         val phone = PhoneOnLinks(links = listOf("a"))
         phone.announce(asha, link = "a")
+        // One a second, under the 20 KB/s input cap.
         repeat(1_001) {
-            phone.tick(phone.now + 1)
+            phone.tick(phone.now + 1_000)
             phone.broadcast(Packet.TYPE_MESSAGE, "post $it")
         }
         val posts = phone.syncReplies(have = emptyList()).filter { it.type == Packet.TYPE_MESSAGE }.map { it.payload.decodeToString() }
@@ -79,7 +80,7 @@ class MeshCatchUpTest {
         val random = Random(1)
         // 1,000 posts of 9,000 random (incompressible) bytes: about 9 MB.
         val sent = List(1_000) {
-            phone.tick(phone.now + 1)
+            phone.tick(phone.now + 1_000) // one a second, under the 20 KB/s input cap
             val packet = Packet(Packet.TYPE_MESSAGE, asha.peerId.toBytes(), phone.now, random.nextBytes(9_000), ttl = 6).signedBy(asha)
             phone.receive(packet, link = "a")
             packet.id().toHex()

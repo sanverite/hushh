@@ -6,8 +6,8 @@ import kotlin.random.Random
 /**
  * The Mesh core: a single-threaded state machine that moves packets between Links.
  *
- * In: radio on or off, devices found by scanning, Link events, bytes received on a Link, [tick] with
- * the current time, [sendBroadcast] and [sendToPeer].
+ * In: radio on or off, devices found by scanning, Link events, bytes received on a Link, a write
+ * done on a Link, [tick] with the current time, [sendBroadcast] and [sendToPeer].
  * Out: [RadioCommand]s to [radio] and [MeshEvent]s to [events].
  *
  * It never reads the clock (time arrives only through [tick]) and holds no private key: it signs
@@ -40,6 +40,15 @@ class MeshCore(
     private val ignoredUntil = mutableMapOf<String, Long>()
 
     private var radioOn = true
+
+    /** Each Link's send queue: the adapter gets one write at a time per Link and says when it is done. */
+    private val queues = mutableMapOf<String, SendQueue>()
+
+    /** Bytes received on each Link in the current second, with when that second began. */
+    private val input = mutableMapOf<String, Pair<Long, Int>>()
+
+    /** How many broadcasts each verified sender may still have relayed, and when that was counted. */
+    private val relayTokens = mutableMapOf<PeerId, Pair<Double, Long>>()
 
     /** The most bytes one write can carry on each Link; bigger packets go as fragments. */
     private val writeSizes = mutableMapOf<String, Int>()
@@ -85,6 +94,8 @@ class MeshCore(
     fun tick(now: Long) {
         this.now = now
         timeOutConnects()
+        dropStalledLinks()
+        relayTokens.entries.removeAll { (_, bucket) -> tokens(bucket) >= RELAY_BURST }
         held.removeAll { (sentAt, _) -> now - sentAt > HOLD_FOR }
         fragments.expire(now)
         sendDueRelays()
@@ -93,7 +104,7 @@ class MeshCore(
             nextSyncAt = now + SYNC_EVERY
         }
         if (now >= nextAnnounceAt) {
-            announcePacket()?.let { for (link in sendingLinks(except = null)) radio(RadioCommand.Write(link, it)) }
+            announcePacket()?.let { for (link in sendingLinks(except = null)) enqueue(link, SendQueue.PRIORITY_CONTROL, listOf(it)) }
             nextAnnounceAt = now + announceInterval()
         }
         updateReachable()
@@ -172,7 +183,8 @@ class MeshCore(
         }
         links += linkId
         writeSizes[linkId] = writeSize
-        announcePacket()?.let { radio(RadioCommand.Write(linkId, it)) }
+        queues.getOrPut(linkId) { SendQueue() }
+        announcePacket()?.let { enqueue(linkId, SendQueue.PRIORITY_CONTROL, listOf(it)) }
         for ((_, packet) in held) write(listOf(linkId), packet, packet.encode() ?: continue)
         held.clear()
         updateReachable()
@@ -190,6 +202,8 @@ class MeshCore(
         if (!links.remove(linkId)) return
         incoming.remove(linkId)
         signal.remove(linkId)
+        queues.remove(linkId)
+        input.remove(linkId)
         writeSizes.remove(linkId)
         linkPeers.remove(linkId)
         syncAskedAt.remove(linkId)
@@ -205,6 +219,55 @@ class MeshCore(
             signal.remove(device)
             ignore(device, IGNORE_AFTER_TIMEOUT)
             radio(RadioCommand.Disconnect(device))
+        }
+    }
+
+    /** A Link whose queue made no progress for [SendQueue.STALL_AFTER] is dropped, freeing its slot. */
+    private fun dropStalledLinks() {
+        for ((link, queue) in queues.toList()) {
+            queue.expire(now)
+            if (queue.stalled(now)) drop(link, ignoreFor = IGNORE_AFTER_STALL)
+        }
+    }
+
+    /** The adapter finished the last write on [linkId] and can take the next. */
+    fun writeDone(linkId: String) {
+        val queue = queues[linkId] ?: return
+        queue.inFlight = false
+        queue.progressAt = now
+        drain(linkId)
+    }
+
+    /** Queues one packet's [parts] (its fragments, or itself) on [linkId]. */
+    private fun enqueue(linkId: String, priority: Int, parts: List<ByteArray>) {
+        val queue = queues[linkId] ?: return
+        queue.add(priority, parts, now)
+        drain(linkId)
+    }
+
+    private fun drain(linkId: String) {
+        val queue = queues[linkId] ?: return
+        if (queue.inFlight) return
+        val bytes = queue.next(now) ?: return
+        queue.inFlight = true
+        radio(RadioCommand.Write(linkId, bytes))
+    }
+
+    /**
+     * The queue class of [packet] (fragments by the type they carry): announces and our handshakes,
+     * then Direct Messages, Group messages, relayed handshakes and our other packets, own Nearby
+     * posts, relayed Nearby posts, and last other relayed bitchat types (NFR-8). Catch-up replies
+     * are queued below all of these by their caller.
+     */
+    private fun priorityOf(packet: Packet): Int {
+        val type = if (packet.type == Packet.TYPE_FRAGMENT) packet.fragmentOriginalType() ?: packet.type else packet.type
+        val own = PeerId(packet.senderId) == self.peerId
+        return when {
+            type == Packet.TYPE_ANNOUNCE || (type == TYPE_NOISE_HANDSHAKE && own) -> SendQueue.PRIORITY_CONTROL
+            type == TYPE_NOISE_HANDSHAKE || type == TYPE_NOISE_ENCRYPTED || type == Packet.TYPE_GROUP_MESSAGE -> SendQueue.PRIORITY_PRIVATE
+            type == Packet.TYPE_MESSAGE -> if (own) SendQueue.PRIORITY_OWN_POST else SendQueue.PRIORITY_RELAYED_POST
+            own -> SendQueue.PRIORITY_PRIVATE
+            else -> SendQueue.PRIORITY_OTHER
         }
     }
 
@@ -229,6 +292,10 @@ class MeshCore(
     fun bytesReceived(linkId: String, bytes: ByteArray) {
         // Bytes still arriving on a Link we dropped, or before the adapter reported it, are ignored.
         if (linkId !in links) return
+        // At most 20 KB a second per Link, dropped before parsing (NFR-8).
+        val (since, count) = input[linkId]?.takeIf { now - it.first < 1_000 } ?: (now to 0)
+        if (count + bytes.size > MAX_INPUT_PER_SECOND) return
+        input[linkId] = since to count + bytes.size
         receive(linkId, Packet.decode(bytes) ?: return)
     }
 
@@ -319,7 +386,7 @@ class MeshCore(
         for (link in sendingLinks(except = null)) {
             val peer = linkPeers[link] ?: continue
             val packet = signed(Packet(Packet.TYPE_REQUEST_SYNC, self.peerId.toBytes(), now, request, ttl = 0, recipientId = peer.toBytes()))
-            radio(RadioCommand.Write(link, packet?.encode() ?: continue))
+            enqueue(link, SendQueue.PRIORITY_PRIVATE, listOf(packet?.encode() ?: continue))
             syncAskedAt[link] = now
         }
     }
@@ -338,7 +405,7 @@ class MeshCore(
         for (stored in catchUp.fresh(now)) {
             if (!request.wants(stored.id, stored.packet)) continue
             val reply = stored.packet.copy(ttl = 0, isRsr = true)
-            write(listOf(linkId), reply, reply.encode() ?: continue)
+            write(listOf(linkId), reply, reply.encode() ?: continue, SendQueue.PRIORITY_CATCH_UP)
         }
     }
 
@@ -408,12 +475,16 @@ class MeshCore(
      * run out of hops. As bitchat's `RelayController`: a Noise handshake waits 10–35 ms and a directed
      * packet of [FAST_DIRECTED_TYPES] 20–60 ms, with no TTL cap. Anything else has its TTL capped in
      * a dense spot; a fragment then waits 8–25 ms, and the rest longer with more Links.
+     * Broadcasts other than announces and fragments pass their sender's token bucket first. A known
+     * Peer's packets carry its signature, so a forged sender ID can't use up its tokens.
      */
     private fun scheduleRelay(id: String, fromLink: String, packet: Packet) {
         if (packet.type == Packet.TYPE_REQUEST_SYNC) return // link-local in bitchat
         if (packet.recipientId?.let { PeerId(it) } == self.peerId) return
         var ttl = minOf(packet.ttl, Packet.TTL)
         if (ttl <= 1) return
+        val bucketed = packet.isBroadcast() && packet.type != Packet.TYPE_ANNOUNCE && packet.type != Packet.TYPE_FRAGMENT
+        if (bucketed && !takeRelayToken(PeerId(packet.senderId))) return
         val fastDirected = !packet.isBroadcast() && packet.type in FAST_DIRECTED_TYPES
         if (links.size >= DENSE_LINKS && !fastDirected && packet.type != TYPE_NOISE_HANDSHAKE) ttl = minOf(ttl, DENSE_TTL)
         val delay = when {
@@ -424,6 +495,17 @@ class MeshCore(
         }
         scheduledRelays[id] = ScheduledRelay(now + delay, fromLink, packet.copy(ttl = ttl - 1))
     }
+
+    /** A sender's bucket (NFR-8): [RELAY_BURST] broadcasts at once, then one per [RELAY_REFILL_EVERY] (NFR-8). */
+    private fun takeRelayToken(sender: PeerId): Boolean {
+        val tokens = relayTokens[sender]?.let(::tokens) ?: RELAY_BURST
+        if (tokens < 1) return false
+        relayTokens[sender] = (tokens - 1) to now
+        return true
+    }
+
+    private fun tokens(bucket: Pair<Double, Long>): Double =
+        minOf(RELAY_BURST, bucket.first + (now - bucket.second).toDouble() / RELAY_REFILL_EVERY)
 
     /** Waits longer with more Links, so neighbours' copies arrive first and cancel ours. */
     private fun broadcastDelay(): Long = when (links.size) {
@@ -446,13 +528,13 @@ class MeshCore(
      * Writes [packet] ([bytes] encoded) on [to]. If it is bigger than the smallest of their write
      * sizes it goes as fragments, the same set on each Link, as bitchat. Fragments are never split again.
      */
-    private fun write(to: List<String>, packet: Packet, bytes: ByteArray) {
+    private fun write(to: List<String>, packet: Packet, bytes: ByteArray, priority: Int = priorityOf(packet)) {
         if (to.isEmpty()) return
         val writeSize = to.minOf { writeSizes[it] ?: DEFAULT_WRITE_SIZE }
         val parts = if (bytes.size <= writeSize || packet.type == Packet.TYPE_FRAGMENT) listOf(bytes) else {
             packet.fragments(packet.fragmentChunkSize(writeSize)).mapNotNull { it.encode() }
         }
-        for (part in parts) for (link in to) radio(RadioCommand.Write(link, part))
+        for (link in to) enqueue(link, priority, parts)
     }
 
     /**
@@ -595,6 +677,13 @@ class MeshCore(
         const val IGNORE_AFTER_TIMEOUT = 15_000L
         const val IGNORE_AFTER_DISCONNECT = 3_000L
         const val IGNORE_AFTER_WEAK_DROP = 30_000L
+        const val IGNORE_AFTER_STALL = 30_000L
+
+        const val MAX_INPUT_PER_SECOND = 20 * 1024
+
+        /** Relayed broadcasts per verified sender: 10 at once, then one per 10 s (360/h, against 30/h in a burst). */
+        const val RELAY_BURST = 10.0
+        const val RELAY_REFILL_EVERY = 10_000L
 
         const val SYNC_EVERY = 15_000L
         const val SYNC_REPLY_WITHIN = 30_000L

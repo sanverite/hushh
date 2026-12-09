@@ -96,13 +96,15 @@ class IosRadio(private val core: MeshCore, private val feed: NearbyFeed) :
     private class Outgoing(val peripheral: CBPeripheral) {
         var characteristic: CBCharacteristic? = null
         var reported = false
-        val waiting = ArrayDeque<ByteArray>()
+
+        /** The write the core handed over, until CoreBluetooth has room for it. */
+        var waiting: ByteArray? = null
     }
 
     private class Incoming(val central: CBCentral) {
         var droppedAt: Long? = null
         val dropped get() = droppedAt != null
-        val waiting = ArrayDeque<ByteArray>()
+        var waiting: ByteArray? = null
     }
 
     fun begin() {
@@ -396,7 +398,7 @@ class IosRadio(private val core: MeshCore, private val feed: NearbyFeed) :
         if (linkId.startsWith(INCOMING)) {
             val link = incoming[linkId] ?: return
             link.droppedAt = now()
-            link.waiting.clear()
+            link.waiting = null
         } else {
             val link = outgoing.remove(linkId) ?: return
             pending.remove(linkId)
@@ -405,14 +407,18 @@ class IosRadio(private val core: MeshCore, private val feed: NearbyFeed) :
         later { core().linkDisconnected(linkId) }
     }
 
+    /**
+     * The core hands over one write per Link and waits for writeDone. It goes once CoreBluetooth has
+     * room, which it says through its "ready" callbacks; a write with nowhere to go is dropped.
+     */
     private fun write(linkId: String, bytes: ByteArray) {
         if (linkId.startsWith(INCOMING)) {
-            val link = incoming[linkId]?.takeIf { !it.dropped } ?: return
-            link.waiting.addLast(bytes)
+            val link = incoming[linkId]?.takeIf { !it.dropped } ?: return later { core().writeDone(linkId) }
+            link.waiting = bytes
             sendIn(linkId)
         } else {
-            val link = outgoing[linkId] ?: return
-            link.waiting.addLast(bytes)
+            val link = outgoing[linkId]?.takeIf { it.characteristic != null } ?: return later { core().writeDone(linkId) }
+            link.waiting = bytes
             sendOut(linkId)
         }
     }
@@ -420,19 +426,20 @@ class IosRadio(private val core: MeshCore, private val feed: NearbyFeed) :
     private fun sendOut(id: String) {
         val link = outgoing[id] ?: return
         val characteristic = link.characteristic ?: return
-        while (link.waiting.isNotEmpty() && link.peripheral.canSendWriteWithoutResponse) {
-            link.peripheral.writeValue(link.waiting.removeFirst().toNSData(), characteristic, CBCharacteristicWriteWithoutResponse)
-        }
+        val bytes = link.waiting ?: return
+        if (!link.peripheral.canSendWriteWithoutResponse) return
+        link.peripheral.writeValue(bytes.toNSData(), characteristic, CBCharacteristicWriteWithoutResponse)
+        link.waiting = null
+        later { core().writeDone(id) }
     }
 
-    /** Notifies until CoreBluetooth's queue is full; it says when it has room again. */
     private fun sendIn(id: String) {
         val link = incoming[id]?.takeIf { !it.dropped } ?: return
         val characteristic = characteristic ?: return
-        while (link.waiting.isNotEmpty()) {
-            if (!peripheralManager.updateValue(link.waiting.first().toNSData(), characteristic, listOf(link.central))) return
-            link.waiting.removeFirst()
-        }
+        val bytes = link.waiting ?: return
+        if (!peripheralManager.updateValue(bytes.toNSData(), characteristic, listOf(link.central))) return
+        link.waiting = null
+        later { core().writeDone(id) }
     }
 
 }

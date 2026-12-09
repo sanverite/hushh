@@ -27,11 +27,18 @@ class TestPhone(nickname: String, val identity: Identity = Identity.generate()) 
     /** Where radio commands go besides [sent], e.g. into another phone's core. */
     var radio: (RadioCommand) -> Unit = {}
 
-    val core = MeshCore(
+    /** Whether each write is done as soon as it is sent, as a radio with room would; off to stall the Links. */
+    var writesDone = true
+
+    val core: MeshCore = MeshCore(
         self,
         sign = identity::sign,
         verify = { signature, data, key -> Identity.verify(signature, data, key) },
-        radio = { sent += it; radio(it) },
+        radio = {
+            sent += it
+            radio(it)
+            if (it is RadioCommand.Write && writesDone) core.writeDone(it.linkId)
+        },
         events = { events += it; feed.onEvent(it) },
     )
 
