@@ -47,6 +47,8 @@ import app.hushh.store.openStore
 import app.hushh.store.saveMe
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.io.files.Path
 import androidx.compose.runtime.setValue
@@ -60,6 +62,7 @@ import app.hushh.mesh.Identity
 import app.hushh.mesh.LocalPeer
 import app.hushh.mesh.MeshCore
 import app.hushh.mesh.NearbyFeed
+import app.hushh.mesh.RadioCommand
 import app.hushh.mesh.randomNickname
 import com.ionspin.kotlin.crypto.LibsodiumInitializer
 import kotlinx.coroutines.delay
@@ -103,20 +106,31 @@ private class Mesh(val core: MeshCore, val feed: NearbyFeed, val store: SealedSt
 
 private var started: Mesh? = null
 
+/** Held while starting, so an activity recreated meanwhile waits instead of starting a second Mesh. */
+private val starting = Mutex()
+
+/**
+ * Starts the platform's Bluetooth adapter for a core: returns where the core's radio commands go.
+ * It may report what the Nearby screen shows about the radio through the feed.
+ */
+typealias StartRadio = (MeshCore, NearbyFeed) -> (RadioCommand) -> Unit
+
 /**
  * Loads this phone's Identity and Nickname from the sealed store (creating them on first launch)
- * off the main thread, and starts the Mesh core. Without storage, a fresh Identity per process.
- * The Bluetooth adapters that carry radio commands come in later tickets.
+ * off the main thread, and starts the Mesh core and the Bluetooth adapter. Without storage, a fresh
+ * Identity per process; without an adapter, no radio.
  */
-private suspend fun startMesh(storage: Storage?): Mesh = started ?: run {
+private suspend fun startMesh(storage: Storage?, startRadio: StartRadio?): Mesh = starting.withLock { started ?: run {
     LibsodiumInitializer.initialize()
     val (store, me) = withContext(Dispatchers.Default) { openAndLoad(storage) }
     val identity = me.identity
     val self = LocalPeer(me.nickname, identity.noisePublicKey, identity.signingPublicKey)
     val feed = NearbyFeed(self.peerId, self.nickname)
-    val core = MeshCore(self, identity::sign, { sig, data, key -> Identity.verify(sig, data, key) }, radio = {}, events = feed::onEvent)
+    var radio: (RadioCommand) -> Unit = {}
+    val core = MeshCore(self, identity::sign, { sig, data, key -> Identity.verify(sig, data, key) }, radio = { radio(it) }, events = feed::onEvent)
+    if (startRadio != null) radio = startRadio(core, feed)
     Mesh(core, feed, store, me).also { started = it }
-}
+} }
 
 /** Waits while the keystore is locked: an Identity is never created until the key can be read. */
 private suspend fun openAndLoad(storage: Storage?): Pair<SealedStore?, Me> {
@@ -130,9 +144,9 @@ private suspend fun openAndLoad(storage: Storage?): Pair<SealedStore?, Me> {
 }
 
 @Composable
-fun App(storage: Storage? = null) {
+fun App(storage: Storage? = null, startRadio: StartRadio? = null) {
     MaterialTheme(colorScheme = if (isSystemInDarkTheme()) DarkColors else LightColors) {
-        val mesh = produceState<Mesh?>(null) { value = startMesh(storage) }.value
+        val mesh = produceState<Mesh?>(null) { value = startMesh(storage, startRadio) }.value
         val state = mesh?.feed?.state?.collectAsState()?.value
         val scope = rememberCoroutineScope()
         // Time reaches the core only through tick, about every 100 ms (the core thread comes in #70).
@@ -152,7 +166,7 @@ fun App(storage: Storage? = null) {
             Box(Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding).imePadding()) {
                 if (mesh == null || state == null) return@Box
                 when (tab) {
-                    Tab.Nearby -> NearbyScreen(state.nearby, onSend = { mesh.feed.post(mesh.core, it) })
+                    Tab.Nearby -> NearbyScreen(state.nearby, state.discoverable, onSend = { mesh.feed.post(mesh.core, it) })
                     Tab.People -> PeopleScreen(state.peers)
                     Tab.Settings -> SettingsScreen(nickname) { new ->
                         nickname = new

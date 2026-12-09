@@ -1,5 +1,7 @@
 package app.hushh
 
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -17,6 +19,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.outlined.Warning
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -42,14 +45,18 @@ import hushh.shared.generated.resources.nearby_composer_hint
 import hushh.shared.generated.resources.nearby_searching_body
 import hushh.shared.generated.resources.nearby_searching_title
 import hushh.shared.generated.resources.nearby_send
+import hushh.shared.generated.resources.nearby_undiscoverable
+import hushh.shared.generated.resources.nearby_undiscoverable_reason
+import hushh.shared.generated.resources.nearby_undiscoverable_why
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.toLocalDateTime
 import org.jetbrains.compose.resources.stringResource
 import kotlin.time.Instant
 
 @Composable
-fun NearbyScreen(messages: List<NearbyMessage>, onSend: (String) -> Unit) {
+fun NearbyScreen(messages: List<NearbyMessage>, discoverable: Boolean, onSend: (String) -> Unit) {
     Column {
+        if (!discoverable) UndiscoverableBanner()
         if (messages.isEmpty()) {
             EmptyState(Res.string.nearby_searching_title, Res.string.nearby_searching_body, Modifier.weight(1f))
         } else {
@@ -65,6 +72,42 @@ fun NearbyScreen(messages: List<NearbyMessage>, onSend: (String) -> Unit) {
             }
         }
         Composer(onSend)
+    }
+}
+
+/** Shown when this phone can't advertise: others can't find it, but it still connects out. */
+@Composable
+private fun UndiscoverableBanner() {
+    val dark = isSystemInDarkTheme()
+    val accent = if (dark) Color(0xFFF2B33D) else Color(0xFF8A5A00)
+    var why by rememberSaveable { mutableStateOf(false) }
+    Surface(
+        Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 12.dp),
+        shape = RoundedCornerShape(12.dp),
+        color = if (dark) Color(0xFF3D3218) else Color(0xFFFFF1CC),
+    ) {
+        Row(Modifier.padding(12.dp)) {
+            Icon(Icons.Outlined.Warning, contentDescription = null, tint = accent, modifier = Modifier.size(20.dp))
+            Spacer(Modifier.size(10.dp))
+            Column {
+                Text(stringResource(Res.string.nearby_undiscoverable), style = MaterialTheme.typography.bodyMedium)
+                if (why) {
+                    Text(
+                        stringResource(Res.string.nearby_undiscoverable_reason),
+                        Modifier.padding(top = 6.dp),
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                } else {
+                    Text(
+                        stringResource(Res.string.nearby_undiscoverable_why),
+                        Modifier.padding(top = 6.dp).clickable { why = true },
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Bold,
+                        color = accent,
+                    )
+                }
+            }
+        }
     }
 }
 

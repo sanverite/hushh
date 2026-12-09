@@ -31,6 +31,11 @@ class NearbyFeed(private val selfId: PeerId, nickname: String) {
         }
     }
 
+    /** Whether other phones can find this one; the radio adapter knows, from whether it can advertise. */
+    fun discoverable(can: Boolean) {
+        _state.update { it.copy(discoverable = can) }
+    }
+
     /** Posts [text] to Nearby through [core] and shows it in our own feed. */
     fun post(core: MeshCore, text: String) {
         if (text.isBlank() || text.length > MAX_MESSAGE_LENGTH) return
@@ -67,6 +72,8 @@ data class MeshState(
     val peerCount: Int = 0,
     /** Bluetooth on and allowed. */
     val radioOn: Boolean = true,
+    /** Other phones can find this one. When not, it still connects out to them. */
+    val discoverable: Boolean = true,
 )
 
 data class NearbyMessage(
