@@ -74,7 +74,6 @@ class AndroidRadio(private val context: Context, private val core: MeshCore, pri
     private class Outgoing(val gatt: BluetoothGatt) {
         var characteristic: BluetoothGattCharacteristic? = null
         var writeSize = DEFAULT_ATT_MTU - ATT_HEADER
-        val link = WriteQueue()
     }
 
     private class Incoming(val device: BluetoothDevice) {
@@ -86,13 +85,6 @@ class AndroidRadio(private val context: Context, private val core: MeshCore, pri
 
         /** A long write from the central, in parts, until it executes. */
         var prepared = ByteArray(0)
-        val link = WriteQueue()
-    }
-
-    /** One write in flight per Link, as Android's Bluetooth stack requires. */
-    private class WriteQueue {
-        val waiting = ArrayDeque<ByteArray>()
-        var busy = false
     }
 
     /** Checks the radio once a second from now on: on, allowed, and how to scan. */
@@ -278,11 +270,7 @@ class AndroidRadio(private val context: Context, private val core: MeshCore, pri
         }
 
         override fun onNotificationSent(device: BluetoothDevice, status: Int) {
-            main.post {
-                val link = incoming[INCOMING + device.address] ?: return@post
-                link.link.busy = false
-                sendNext(INCOMING + device.address)
-            }
+            main.post { core.writeDone(INCOMING + device.address) }
         }
     }
 
@@ -354,7 +342,6 @@ class AndroidRadio(private val context: Context, private val core: MeshCore, pri
             if (link.device.address in outgoing) {
                 // One connection carries both Links; cancelling it would cut our Link out too.
                 link.dropped = true
-                link.link.waiting.clear()
             } else {
                 incoming.remove(linkId)
                 server?.cancelConnection(link.device)
@@ -423,37 +410,20 @@ class AndroidRadio(private val context: Context, private val core: MeshCore, pri
         }
 
         override fun onCharacteristicWrite(gatt: BluetoothGatt, characteristic: BluetoothGattCharacteristic, status: Int) {
-            main.post {
-                val link = outgoing[gatt.device.address]?.takeIf { it.gatt === gatt } ?: return@post
-                link.link.busy = false
-                sendNext(gatt.device.address)
-            }
+            main.post { if (outgoing[gatt.device.address]?.gatt === gatt) core.writeDone(gatt.device.address) }
         }
     }
 
-    // Writes: one at a time per Link.
+    // Writes: the core hands over one per Link and waits for writeDone, which Android's stack needs too.
 
     private fun write(linkId: String, bytes: ByteArray) {
-        val queue = queueOf(linkId) ?: return
-        queue.waiting.addLast(bytes)
-        sendNext(linkId)
-    }
-
-    private fun queueOf(linkId: String) =
-        if (linkId.startsWith(INCOMING)) incoming[linkId]?.takeIf { !it.dropped }?.link else outgoing[linkId]?.link
-
-    private fun sendNext(linkId: String) {
-        val queue = queueOf(linkId) ?: return
-        while (!queue.busy) {
-            val bytes = queue.waiting.removeFirstOrNull() ?: return
-            // A write the stack refuses is dropped; the Mesh never retries per hop (ADR-0005).
-            queue.busy = send(linkId, bytes)
-        }
+        // A write the stack refuses is dropped; the Mesh never retries per hop (ADR-0005).
+        if (!send(linkId, bytes)) main.post { core.writeDone(linkId) }
     }
 
     private fun send(linkId: String, bytes: ByteArray): Boolean {
         if (linkId.startsWith(INCOMING)) {
-            val link = incoming[linkId] ?: return false
+            val link = incoming[linkId]?.takeIf { !it.dropped } ?: return false
             val server = server ?: return false
             val characteristic = characteristic ?: return false
             return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
