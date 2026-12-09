@@ -19,6 +19,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Warning
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.Icon
@@ -42,6 +43,8 @@ import app.hushh.mesh.NearbyFeed
 import app.hushh.mesh.NearbyMessage
 import hushh.shared.generated.resources.Res
 import hushh.shared.generated.resources.nearby_composer_hint
+import hushh.shared.generated.resources.nearby_keep_open
+import hushh.shared.generated.resources.nearby_keep_open_dismiss
 import hushh.shared.generated.resources.nearby_searching_body
 import hushh.shared.generated.resources.nearby_searching_title
 import hushh.shared.generated.resources.nearby_send
@@ -54,9 +57,16 @@ import org.jetbrains.compose.resources.stringResource
 import kotlin.time.Instant
 
 @Composable
-fun NearbyScreen(messages: List<NearbyMessage>, discoverable: Boolean, onSend: (String) -> Unit) {
+fun NearbyScreen(
+    messages: List<NearbyMessage>,
+    discoverable: Boolean,
+    keepOpenHint: Boolean,
+    onDismissKeepOpen: () -> Unit,
+    onSend: (String) -> Unit,
+) {
     Column {
         if (!discoverable) UndiscoverableBanner()
+        if (keepOpenHint) KeepOpenBanner(onDismissKeepOpen)
         if (messages.isEmpty()) {
             EmptyState(Res.string.nearby_searching_title, Res.string.nearby_searching_body, Modifier.weight(1f))
         } else {
@@ -72,6 +82,31 @@ fun NearbyScreen(messages: List<NearbyMessage>, discoverable: Boolean, onSend: (
             }
         }
         Composer(onSend)
+    }
+}
+
+/** iPhone only: iOS relays less with the app in the background. */
+@Composable
+private fun KeepOpenBanner(onDismiss: () -> Unit) {
+    Surface(
+        Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 12.dp),
+        shape = RoundedCornerShape(12.dp),
+        color = MaterialTheme.colorScheme.secondaryContainer,
+    ) {
+        Row(Modifier.padding(12.dp)) {
+            Icon(Icons.Outlined.Info, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
+            Spacer(Modifier.size(10.dp))
+            Column {
+                Text(stringResource(Res.string.nearby_keep_open), style = MaterialTheme.typography.bodyMedium)
+                Text(
+                    stringResource(Res.string.nearby_keep_open_dismiss),
+                    Modifier.padding(top = 6.dp).clickable(onClick = onDismiss),
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+            }
+        }
     }
 }
 

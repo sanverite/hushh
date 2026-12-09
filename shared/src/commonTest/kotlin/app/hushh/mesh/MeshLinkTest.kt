@@ -228,4 +228,13 @@ class MeshLinkTest {
         val writes = phone.writes()
         assertTrue(writes.size > 1 && writes.all { it.bytes.size <= 150 }, "sizes ${writes.map { it.bytes.size }}")
     }
+
+    @Test
+    fun aLinkOutWeDidntAskForIsClosedWhenSixAreOut() = withSodium {
+        val p = Phone()
+        for (i in 1..6) p.connectOut("d$i", rssi = -70)
+        // A connect restored by iOS, or made in the background, comes up.
+        p.core.linkConnected("restored")
+        assertEquals(listOf(RadioCommand.Disconnect("restored")), p.commands())
+    }
 }

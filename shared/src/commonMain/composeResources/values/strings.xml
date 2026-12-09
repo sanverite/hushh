@@ -10,6 +10,8 @@
     <string name="nearby_count">%1$d nearby</string>
     <string name="nearby_composer_hint">Message everyone nearby…</string>
     <string name="nearby_send">Send</string>
+    <string name="nearby_keep_open">Keep hushh open in crowds — iPhones relay less in the background.</string>
+    <string name="nearby_keep_open_dismiss">Got it</string>
     <string name="nearby_undiscoverable">Your phone can\'t be discovered by others, but you can still reach them.</string>
     <string name="nearby_undiscoverable_why">Why?</string>
     <string name="nearby_undiscoverable_reason">This phone\'s Bluetooth can\'t advertise, so other phones can\'t start a connection to it. It still connects to theirs and passes messages on.</string>

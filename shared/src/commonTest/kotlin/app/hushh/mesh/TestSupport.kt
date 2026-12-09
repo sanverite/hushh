@@ -40,13 +40,13 @@ class TestPhone(nickname: String, val identity: Identity = Identity.generate()) 
     private val linksUp = mutableSetOf<String>()
 
     /** Reports [link] as up, once. */
-    fun linkUp(link: String) {
-        if (linksUp.add(link)) core.linkConnected(link)
+    fun linkUp(link: String, incoming: Boolean = false) {
+        if (linksUp.add(link)) core.linkConnected(link, incoming = incoming)
     }
 
-    /** [bytes] arrive on [link]. Like a real adapter, reports the Link first if it hasn't yet. */
+    /** [bytes] arrive on [link]. Like a real adapter, reports the Link first if it hasn't yet: the other side connected in. */
     fun receive(link: String, bytes: ByteArray) {
-        linkUp(link)
+        linkUp(link, incoming = true)
         core.bytesReceived(link, bytes)
     }
 
@@ -55,7 +55,7 @@ class TestPhone(nickname: String, val identity: Identity = Identity.generate()) 
 
 fun Packet.signedBy(identity: Identity) = copy(signature = identity.sign(bytesForSigning()!!))
 
-/** The bytes of a write; these tests' cores send nothing else. */
+/** The bytes of a write. */
 val RadioCommand.bytes: ByteArray
     get() = (this as RadioCommand.Write).bytes
 
@@ -81,10 +81,16 @@ class TestMesh(size: Int, edges: List<Pair<Int, Int>>) {
     var now = 0L
         private set
 
-    /** Brings up a Link between phones [a] and [b]. */
+    /**
+     * Brings up a Link between phones [a] and [b]. Which one connects out goes round the Mesh, so even
+     * when all 12 phones link to each other each has at most 6 Links out and 6 in, as the caps require.
+     */
     fun connect(a: Int, b: Int) {
-        phones[a].linkUp("$a-$b")
-        phones[b].linkUp("$b-$a")
+        val n = phones.size
+        val d = (b - a + n) % n
+        val (from, to) = if (d < n - d || (d == n - d && a < b)) a to b else b to a
+        phones[from].linkUp("$from-$to")
+        phones[to].linkUp("$to-$from", incoming = true)
     }
 
     /** Ticks every phone in 10 ms steps for [millis], by default long enough for every scheduled Relay. */
@@ -96,7 +102,8 @@ class TestMesh(size: Int, edges: List<Pair<Int, Int>>) {
     }
 
     /** How many times [phone] sent the packet with [id], as origin or Relay. */
-    fun sends(phone: TestPhone, id: ByteArray) = phone.sent.count { Packet.decode(it.bytes)!!.id().contentEquals(id) }
+    fun sends(phone: TestPhone, id: ByteArray) =
+        phone.sent.filterIsInstance<RadioCommand.Write>().count { Packet.decode(it.bytes)!!.id().contentEquals(id) }
 }
 
 /** One core with the named Links, its clock at 10 s. */
@@ -110,7 +117,8 @@ class PhoneOnLinks(links: List<String>) {
 
     init {
         tick(now)
-        for (link in links) core.linkConnected(link)
+        // At most 6 Links go out; the rest come in.
+        links.forEachIndexed { i, link -> core.linkConnected(link, incoming = i >= 6) }
         phone.sent.clear()
     }
 

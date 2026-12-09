@@ -36,6 +36,11 @@ class NearbyFeed(private val selfId: PeerId, nickname: String) {
         _state.update { it.copy(discoverable = can) }
     }
 
+    /** iPhones relay less in the background, so Nearby asks to keep the app open. Set by the iOS adapter. */
+    fun keepOpenHint(show: Boolean) {
+        _state.update { it.copy(keepOpenHint = show) }
+    }
+
     /** Posts [text] to Nearby through [core] and shows it in our own feed. */
     fun post(core: MeshCore, text: String) {
         if (text.isBlank() || text.length > MAX_MESSAGE_LENGTH) return
@@ -74,6 +79,8 @@ data class MeshState(
     val radioOn: Boolean = true,
     /** Other phones can find this one. When not, it still connects out to them. */
     val discoverable: Boolean = true,
+    /** Show "Keep hushh open in crowds" (iPhone only). */
+    val keepOpenHint: Boolean = false,
 )
 
 data class NearbyMessage(
