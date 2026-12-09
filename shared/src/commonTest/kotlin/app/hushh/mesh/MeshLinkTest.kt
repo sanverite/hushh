@@ -219,4 +219,13 @@ class MeshLinkTest {
         phone.announce(asha, "unknown")
         assertTrue(phone.events.none { it is MeshEvent.PeerReachable })
     }
+
+    @Test
+    fun aWriteSizeLearnedLaterIsUsed() = withSodium {
+        val phone = PhoneOnLinks(links = listOf("a"))
+        phone.core.writeSizeChanged("a", 150)
+        phone.core.sendBroadcast(Packet.TYPE_MESSAGE, ByteArray(300) { (it % 251).toByte() })
+        val writes = phone.writes()
+        assertTrue(writes.size > 1 && writes.all { it.bytes.size <= 150 }, "sizes ${writes.map { it.bytes.size }}")
+    }
 }

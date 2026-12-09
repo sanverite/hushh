@@ -359,7 +359,7 @@ Messaging calls the Mesh (**send broadcast**, **send to Peer**) and Identity (en
 
 | External technology | Port (what the Mesh core depends on) | Adapters |
 |---|---|---|
-| Bluetooth LE radio | Out: start (advertise and scan), connect to a device, write bytes to a Link, disconnect. In: radio on or off, device found (with signal strength), Link up/down (with role, write size limit and signal where known), bytes received on a Link, `tick(now)` about every 100 ms. A Link is reported up before any bytes on it, and an incoming Link's ID never equals a device ID, since one device may hold a Link each way | CoreBluetooth (iOS, with state restoration); Android BLE (central, plus peripheral where the phone can advertise; connect-out only where it cannot) |
+| Bluetooth LE radio | Out: start (advertise and scan), connect to a device, write bytes to a Link, disconnect. In: radio on or off, device found (with signal strength), Link up/down (with role, write size limit and signal where known), a Link's write size changing, bytes received on a Link, `tick(now)` about every 100 ms. A Link is reported up before any bytes on it, and an incoming Link's ID never equals a device ID, since one device may hold a Link each way | CoreBluetooth (iOS, with state restoration); Android BLE (central, plus peripheral where the phone can advertise; connect-out only where it cannot) |
 
 Two adapters vary across this seam, so it is a real one. The Mesh core is one module shared by both platforms: a single-threaded state machine that holds no locks and never reads the clock, so every input, including time, arrives as an event (NFR-4, NFR-8, NFR-2). This is a requirement on #28: the stack must run one Mesh core on iOS and Android.
 

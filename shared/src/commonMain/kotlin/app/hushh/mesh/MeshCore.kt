@@ -176,6 +176,11 @@ class MeshCore(
         updateReachable()
     }
 
+    /** The adapter learned a Link's write size after reporting it, e.g. once the other side changed its MTU. */
+    fun writeSizeChanged(linkId: String, writeSize: Int) {
+        if (linkId in links) writeSizes[linkId] = writeSize
+    }
+
     /** A Link went down, or a connect we asked for failed. The device is ignored for a few seconds. */
     fun linkDisconnected(linkId: String) {
         if (connecting.remove(linkId) != null) signal.remove(linkId)
