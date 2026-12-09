@@ -160,7 +160,7 @@ class MeshRelayTest {
                 r.phone.sent.clear()
                 r.receive(post)
                 r.relayed()
-                r.phone.sent.filterIsInstance<RadioCommand.Write>().map { it.linkId }.toSet()
+                r.phone.sent.filterIsInstance<RadioCommand.Write>().filter { it.bytes.isRelayed(r) }.map { it.linkId }.toSet()
             }
         }
         val first = subsets()
@@ -266,8 +266,9 @@ class MeshRelayTest {
         fun signed(packet: Packet) = packet.copy(signature = asha.sign(packet.bytesForSigning()!!))
         fun receive(packet: Packet, link: String = "l") = phone.core.bytesReceived(link, packet.encode()!!)
 
-        /** Packets written so far to Links other than "l". */
-        fun writes() = phone.sent.filterIsInstance<RadioCommand.Write>().filter { it.linkId != "l" }.map { Packet.decode(it.bytes)!! }
+        /** Packets relayed so far to Links other than "l"; our own announces and sync requests are left out. */
+        fun writes() = phone.sent.filterIsInstance<RadioCommand.Write>().filter { it.linkId != "l" }
+            .map { Packet.decode(it.bytes)!! }.filter { PeerId(it.senderId) != phone.self.peerId }
 
         /** Packets relayed once every scheduled Relay is due. */
         fun relayed(): List<Packet> {
@@ -275,4 +276,6 @@ class MeshRelayTest {
             return writes()
         }
     }
+
+    private fun ByteArray.isRelayed(r: Receiver) = PeerId(Packet.decode(this)!!.senderId) != r.phone.self.peerId
 }

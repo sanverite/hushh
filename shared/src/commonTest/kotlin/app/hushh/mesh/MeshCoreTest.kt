@@ -11,13 +11,13 @@ class MeshCoreTest {
         val b = TestPhone("rahul")
 
         init {
-            a.radio = { b.core.bytesReceived("link-a", it.bytes) }
-            b.radio = { a.core.bytesReceived("link-b", it.bytes) }
+            a.radio = { b.receive("link-a", it.bytes) }
+            b.radio = { a.receive("link-b", it.bytes) }
         }
 
+        /** a's Link comes up; its announce brings up b's end. */
         fun connect() {
-            a.core.linkConnected("link-b")
-            b.core.linkConnected("link-a")
+            a.linkUp("link-b")
         }
     }
 
@@ -87,10 +87,11 @@ class MeshCoreTest {
     fun outgoingPacketsTakeTheirTimeFromTick() = withSodium {
         val p = TwoCores()
         p.a.core.tick(1_733_400_000_123)
-        p.a.core.linkConnected("link-b")
+        p.a.linkUp("link-b")
         p.a.post("hello")
+        // The announce when the Link came up, and the post.
         val timestamps = p.a.sent.map { Packet.decode(it.bytes)!!.timestamp }
-        assertEquals(3, timestamps.size)
+        assertEquals(2, timestamps.size)
         assertTrue(timestamps.all { it == 1_733_400_000_123L })
     }
 

@@ -26,6 +26,7 @@ class NearbyFeed(private val selfId: PeerId, nickname: String) {
             }
             is MeshEvent.PeerGone -> _state.update { state -> state.copy(peers = state.peers.filter { it.id != event.peerId }) }
             is MeshEvent.PeerCount -> _state.update { it.copy(peerCount = event.count) }
+            is MeshEvent.Radio -> _state.update { it.copy(radioOn = event.on) }
             is MeshEvent.PacketReceived -> receive(event.packet)
         }
     }
@@ -64,6 +65,8 @@ data class MeshState(
     val nearby: List<NearbyMessage> = emptyList(),
     val peers: List<Peer> = emptyList(),
     val peerCount: Int = 0,
+    /** Bluetooth on and allowed. */
+    val radioOn: Boolean = true,
 )
 
 data class NearbyMessage(
