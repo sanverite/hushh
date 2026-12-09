@@ -166,7 +166,12 @@ fun App(storage: Storage? = null, startRadio: StartRadio? = null) {
             Box(Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding).imePadding()) {
                 if (mesh == null || state == null) return@Box
                 when (tab) {
-                    Tab.Nearby -> NearbyScreen(state.nearby, state.discoverable, onSend = { mesh.feed.post(mesh.core, it) })
+                    Tab.Nearby -> NearbyScreen(
+                        state.nearby, state.discoverable, state.keepOpenHint,
+                        // Dismissed until the app restarts; remembering it longer waits for iOS storage (#51).
+                        onDismissKeepOpen = { mesh.feed.keepOpenHint(false) },
+                        onSend = { mesh.feed.post(mesh.core, it) },
+                    )
                     Tab.People -> PeopleScreen(state.peers)
                     Tab.Settings -> SettingsScreen(nickname) { new ->
                         nickname = new

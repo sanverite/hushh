@@ -18,7 +18,7 @@ class MeshRelayTest {
             val mesh = TestMesh(12, edges)
             mesh.phones[0].post("Water at the east gate")
             mesh.settle()
-            val id = Packet.decode(mesh.phones[0].sent.last().bytes)!!.id()
+            val id = Packet.decode(mesh.phones[0].sent.filterIsInstance<RadioCommand.Write>().last().bytes)!!.id()
             writes += mesh.phones.sumOf { mesh.sends(it, id) }
             delivered += mesh.phones.drop(1).count { phone -> phone.state.nearby.any { it.text == "Water at the east gate" } }
         }
@@ -247,7 +247,8 @@ class MeshRelayTest {
         init {
             tick(now)
             phone.core.linkConnected("l")
-            for (i in 1 until linkCount) phone.core.linkConnected("out-$i")
+            // At most 6 Links go out; the rest come in.
+            for (i in 1 until linkCount) phone.core.linkConnected("out-$i", incoming = i >= 6)
             val announce = Packet(
                 Packet.TYPE_ANNOUNCE, asha.peerId.toBytes(), now,
                 Announcement("asha", asha.noisePublicKey, asha.signingPublicKey).encode()!!,

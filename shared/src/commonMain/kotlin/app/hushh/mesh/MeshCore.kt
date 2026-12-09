@@ -144,12 +144,14 @@ class MeshCore(
      *
      * A Link that comes up while the radio is off, or that we didn't ask for from a device we are
      * ignoring (a connect that came up after it timed out, a device we just dropped connecting back
-     * in), is disconnected. When [MAX_INCOMING] Links are already in, the weakest of them and this
+     * in), is disconnected, as is one out we didn't ask for (a restored or background connect) when
+     * [MAX_OUTGOING] are already out. When [MAX_INCOMING] Links are already in, the weakest of them and this
      * one is dropped; a signal the adapter doesn't know counts as weakest, and on a tie this one goes.
      */
     fun linkConnected(linkId: String, writeSize: Int = DEFAULT_WRITE_SIZE, incoming: Boolean = false, rssi: Int? = null) {
         val asked = connecting.remove(linkId) != null
-        if (!radioOn || (!asked && now < (ignoredUntil[linkId] ?: 0))) {
+        val unaskedOverCap = !asked && !incoming && linkId !in links && outgoingCount() >= MAX_OUTGOING
+        if (!radioOn || (!asked && now < (ignoredUntil[linkId] ?: 0)) || unaskedOverCap) {
             signal.remove(linkId)
             radio(RadioCommand.Disconnect(linkId))
             return

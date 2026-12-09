@@ -16,6 +16,8 @@ targets:
         CFBundleShortVersionString: "0.1.0"
         CADisableMinimumFrameDurationOnPhone: true
         UILaunchScreen: {}
+        NSBluetoothAlwaysUsageDescription: hushh passes messages phone to phone over Bluetooth, with no internet.
+        UIBackgroundModes: [bluetooth-central, bluetooth-peripheral]
         UIApplicationSceneManifest:
           UIApplicationSupportsMultipleScenes: false
     settings:
