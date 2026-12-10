@@ -1,6 +1,8 @@
 package app.hushh
 
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -24,6 +26,8 @@ import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Warning
 import androidx.compose.material3.Button
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.ModalBottomSheet
@@ -37,6 +41,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -44,12 +49,16 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import app.hushh.identity.Fingerprint
 import app.hushh.messaging.Messaging
 import app.hushh.messaging.NearbyPost
 import hushh.shared.generated.resources.Res
 import hushh.shared.generated.resources.nearby_bytes_left
 import hushh.shared.generated.resources.nearby_composer_hint
+import hushh.shared.generated.resources.nearby_block
 import hushh.shared.generated.resources.nearby_keep_open
+import hushh.shared.generated.resources.nearby_message_privately
+import hushh.shared.generated.resources.people_favourite
 import hushh.shared.generated.resources.nearby_keep_open_dismiss
 import hushh.shared.generated.resources.nearby_notice
 import hushh.shared.generated.resources.nearby_notice_got_it
@@ -73,6 +82,7 @@ fun NearbyScreen(
     noticeSeen: Boolean?,
     onDismissKeepOpen: () -> Unit,
     onNoticeSeen: () -> Unit,
+    onAction: (Fingerprint, PostAction) -> Unit,
     onSend: (String) -> Unit,
 ) {
     if (noticeSeen == false) PublicNotice(onNoticeSeen)
@@ -90,7 +100,7 @@ fun NearbyScreen(
                 contentPadding = PaddingValues(16.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                items(messages) { MessageBubble(it, it.nickname in sharedNicknames) }
+                items(messages) { MessageBubble(it, it.nickname in sharedNicknames, onAction) }
             }
         }
         Composer(onSend)
@@ -173,11 +183,36 @@ private fun PublicNotice(onGotIt: () -> Unit) {
     }
 }
 
+/** What a long-press on someone's Nearby post offers. */
+enum class PostAction { MessagePrivately, Favourite, Block }
+
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun MessageBubble(message: NearbyPost, showTag: Boolean) {
+private fun MessageBubble(message: NearbyPost, showTag: Boolean, onAction: (Fingerprint, PostAction) -> Unit) {
+    var menu by remember { mutableStateOf(false) }
+    val sender = message.fingerprint
     Box(Modifier.fillMaxWidth(), contentAlignment = if (message.isMine) Alignment.CenterEnd else Alignment.CenterStart) {
+        if (sender != null) {
+            DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                for ((action, label) in listOf(
+                    PostAction.MessagePrivately to Res.string.nearby_message_privately,
+                    PostAction.Favourite to Res.string.people_favourite,
+                    PostAction.Block to Res.string.nearby_block,
+                )) {
+                    DropdownMenuItem(
+                        text = { Text(stringResource(label), color = if (action == PostAction.Block) Danger else Color.Unspecified) },
+                        onClick = {
+                            menu = false
+                            onAction(sender, action)
+                        },
+                    )
+                }
+            }
+        }
         Surface(
-            Modifier.widthIn(max = 280.dp),
+            Modifier.widthIn(max = 280.dp).then(
+                if (sender != null) Modifier.combinedClickable(onClick = {}, onLongClick = { menu = true }) else Modifier,
+            ),
             shape = RoundedCornerShape(16.dp),
             color = if (message.isMine) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh,
         ) {

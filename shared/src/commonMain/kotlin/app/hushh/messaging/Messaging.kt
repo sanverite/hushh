@@ -17,6 +17,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.builtins.ListSerializer
+import kotlinx.serialization.builtins.serializer
 import kotlinx.serialization.json.Json
 import kotlin.uuid.Uuid
 
@@ -48,6 +49,9 @@ class Messaging(private val mesh: MeshCore, private val identity: IdentityCore) 
      */
     private val attempts = mutableMapOf<String, Pair<Int, Long>>()
 
+    /** Blocked people, by fingerprint (FR-8). */
+    private val blocks = mutableSetOf<Fingerprint>()
+
     /** Per-sender limit on Direct Messages: tokens left and when they were counted, by fingerprint. */
     private val buckets = mutableMapOf<Fingerprint, Pair<Double, Long>>()
 
@@ -57,12 +61,13 @@ class Messaging(private val mesh: MeshCore, private val identity: IdentityCore) 
         val records = store?.loadAll().orEmpty()
         settings = records[SETTINGS]?.let(::decodeSettings) ?: Settings()
         for (favourite in records[FAVOURITES]?.let(::decodeFavourites).orEmpty()) favourites[Fingerprint(favourite.fingerprint)] = favourite.addedAt
+        records[BLOCKS]?.let { decode(ListSerializer(String.serializer()), it) }?.forEach { blocks += Fingerprint(it) }
         for ((name, bytes) in records) {
             if (!name.startsWith("$CONVERSATION-")) continue
             val conversation = decode(Conversation.serializer(), bytes) ?: continue
             conversations[conversation.fingerprint] = conversation
         }
-        _state.update { it.copy(nearbyNoticeSeen = settings.nearbyNoticeSeen, conversations = conversations.toMap()) }
+        _state.update { it.copy(nearbyNoticeSeen = settings.nearbyNoticeSeen, conversations = conversations.toMap(), blocked = blocks.toSet()) }
         refreshPeople()
     }
 
@@ -180,6 +185,7 @@ class Messaging(private val mesh: MeshCore, private val identity: IdentityCore) 
      * is answered with a delivered receipt, so a lost receipt is repaired by the sender's next resend.
      */
     private fun receiveDirect(from: Fingerprint, plaintext: ByteArray) {
+        if (from in blocks) return
         val body = plaintext.copyOfRange(1, plaintext.size)
         when (plaintext[0].toInt()) {
             DirectPayload.PRIVATE_MESSAGE -> {
@@ -228,7 +234,7 @@ class Messaging(private val mesh: MeshCore, private val identity: IdentityCore) 
             return false
         }
         conversations[with] = conversation
-        if (old == null) identity.keep(with, true)
+        if (old == null) keepIdentity(with)
         _state.update { it.copy(conversations = conversations.toMap()) }
         return true
     }
@@ -241,11 +247,31 @@ class Messaging(private val mesh: MeshCore, private val identity: IdentityCore) 
     fun setFavourite(fingerprint: Fingerprint, favourite: Boolean) {
         if (favourite == fingerprint in favourites) return
         if (favourite) favourites[fingerprint] = now else favourites.remove(fingerprint)
-        identity.keep(fingerprint, favourite || fingerprint in conversations)
+        keepIdentity(fingerprint)
         val records = favourites.map { (fingerprint, addedAt) -> FavouriteRecord(fingerprint.hex, addedAt) }
         store?.put(FAVOURITES, json.encodeToString(ListSerializer(FavouriteRecord.serializer()), records).encodeToByteArray())
         refreshPeople()
     }
+
+    /**
+     * Blocks or unblocks someone. Their Direct Messages are then dropped before storing, with no
+     * delivered receipt; their Group invites too, through Identity; their Nearby posts are hidden
+     * when shown. The Mesh still relays their packets.
+     */
+    fun setBlocked(fingerprint: Fingerprint, blocked: Boolean) {
+        if (blocked == fingerprint in blocks) return
+        if (blocked) blocks += fingerprint else blocks -= fingerprint
+        keepIdentity(fingerprint)
+        store?.put(BLOCKS, json.encodeToString(ListSerializer(String.serializer()), blocks.map { it.hex }).encodeToByteArray())
+        _state.update { it.copy(blocked = blocks.toSet()) }
+    }
+
+    /** A Favourite, a blocked person or one with a conversation is kept in the store; anyone else only in memory. */
+    private fun keepIdentity(fingerprint: Fingerprint) =
+        identity.keep(fingerprint, fingerprint in favourites || fingerprint in blocks || fingerprint in conversations)
+
+    /** The check Identity uses to drop Group invites. */
+    fun isBlocked(fingerprint: Fingerprint) = fingerprint in blocks
 
     /** Rebuilds People: everyone reachable now, then Favourites who are away. Also after a scan changed Verified. */
     fun refreshPeople() {
@@ -283,7 +309,7 @@ class Messaging(private val mesh: MeshCore, private val identity: IdentityCore) 
         val nickname = identity.me?.nickname ?: return null
         if (text.isBlank() || bytesLeft(text) < 0) return null
         val packet = mesh.sendBroadcast(Packet.TYPE_MESSAGE, text.encodeToByteArray()) ?: return null
-        add(NearbyPost(PeerId(packet.senderId), nickname, text, packet.timestamp, now, isMine = true))
+        add(NearbyPost(PeerId(packet.senderId), null, nickname, text, packet.timestamp, now, isMine = true))
         return packet
     }
 
@@ -292,7 +318,7 @@ class Messaging(private val mesh: MeshCore, private val identity: IdentityCore) 
         val sender = PeerId(packet.senderId)
         val nickname = nicknames[sender] ?: return
         val text = packet.payload.decodeUtf8OrNull() ?: return
-        add(NearbyPost(sender, nickname, text, packet.timestamp, now, isMine = false))
+        add(NearbyPost(sender, identity.fingerprintOf(sender), nickname, text, packet.timestamp, now, isMine = false))
     }
 
     /** Nearby is held in memory only and capped, so a busy crowd can't grow it without bound (FR-3). */
@@ -329,6 +355,7 @@ class Messaging(private val mesh: MeshCore, private val identity: IdentityCore) 
         private const val SETTINGS = "settings"
         private const val FAVOURITES = "favourites"
         private const val CONVERSATION = "conversation"
+        private const val BLOCKS = "blocks"
         const val MAX_UNSENT_PER_RECIPIENT = 100
         const val MAX_UNSENT = 1_000
         private val RESEND_AFTER = listOf(5_000L, 10_000L, 20_000L, 30_000L)
@@ -353,13 +380,19 @@ data class MessagingState(
     /** Whether "Got it" was tapped on the notice that Nearby is public; null until the store is read. */
     val nearbyNoticeSeen: Boolean? = null,
     val conversations: Map<Fingerprint, Conversation> = emptyMap(),
+    val blocked: Set<Fingerprint> = emptySet(),
 ) {
+    /** Nearby without blocked people's posts. They are kept, so unblocking shows them again. */
+    val visibleNearby: List<NearbyPost> get() = if (blocked.isEmpty()) nearby else nearby.filter { it.fingerprint !in blocked }
+
     /** Nicknames two reachable people share: each gets a short tag from its fingerprint (FR-3). */
     val sharedNicknames: Set<String> = peers.groupBy { it.nickname }.filterValues { it.size > 1 }.keys
 }
 
 data class NearbyPost(
     val sender: PeerId,
+    /** The sender's fingerprint, from their announce; null for this phone's own posts. */
+    val fingerprint: Fingerprint?,
     val nickname: String,
     val text: String,
     val timestamp: Long,

@@ -190,8 +190,12 @@ private suspend fun startMesh(startRadio: StartRadio?): Mesh = starting.withLock
     LibsodiumInitializer.initialize()
     var mesh: MeshCore? = null
     var holder: Mesh? = null
-    val identity = IdentityCore(send = { to, type, payload -> mesh?.sendToPeer(to, type, payload) }, events = { holder?.onIdentityEvent(it) })
     var messaging: Messaging? = null
+    val identity = IdentityCore(
+        send = { to, type, payload -> mesh?.sendToPeer(to, type, payload) },
+        events = { holder?.onIdentityEvent(it) },
+        blocked = { messaging?.isBlocked(it) == true },
+    )
     var radio: Radio? = null
     val core = MeshCore(
         identity::self, identity::sign, identity::verify,
@@ -338,8 +342,10 @@ fun App(storage: Storage? = null, scanQr: ScanQr? = null, startRadio: StartRadio
                     running.messaging.person(open),
                     state.conversations[open]?.messages.orEmpty(),
                     running.messaging.outboxFull(open),
+                    blocked = open in state.blocked,
                     onBack = { thread = null },
                     onFavourite = { running.messaging.setFavourite(open, it) },
+                    onBlock = { running.messaging.setBlocked(open, it) },
                     onVerify = { verifying = true },
                     onShown = { running.messaging.markRead(open) },
                     onSend = { running.messaging.sendDirect(open, it) },
@@ -355,10 +361,17 @@ fun App(storage: Storage? = null, scanQr: ScanQr? = null, startRadio: StartRadio
                 if (running != null && me != null && state != null) {
                     when (tab) {
                         Tab.Nearby -> NearbyScreen(
-                            state.nearby, state.sharedNicknames, state.discoverable, state.keepOpenHint, state.nearbyNoticeSeen,
+                            state.visibleNearby, state.sharedNicknames, state.discoverable, state.keepOpenHint, state.nearbyNoticeSeen,
                             // Dismissed until the app restarts.
                             onDismissKeepOpen = { running.messaging.keepOpenHint(false) },
                             onNoticeSeen = running.messaging::nearbyNoticeSeen,
+                            onAction = { sender, action ->
+                                when (action) {
+                                    PostAction.MessagePrivately -> thread = sender.hex
+                                    PostAction.Favourite -> running.messaging.setFavourite(sender, true)
+                                    PostAction.Block -> running.messaging.setBlocked(sender, true)
+                                }
+                            },
                             onSend = { running.messaging.post(it) },
                         )
                         Tab.People -> PeopleScreen(state.people, onOpen = { thread = it.fingerprint.hex }) { person, favourite ->

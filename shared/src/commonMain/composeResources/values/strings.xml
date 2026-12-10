@@ -13,6 +13,11 @@
     <string name="nearby_bytes_left">%1$d left</string>
     <string name="nearby_notice">Nearby is public. Anyone around can read it, and your posts can be linked to you.</string>
     <string name="nearby_notice_got_it">Got it</string>
+    <string name="nearby_message_privately">Message privately</string>
+    <string name="nearby_block">Block</string>
+    <string name="thread_more">More</string>
+    <string name="thread_unblock">Unblock</string>
+    <string name="thread_blocked">You blocked them. Their messages don\'t reach you.</string>
     <string name="nearby_keep_open">Keep hushh open in crowds — iPhones relay less in the background.</string>
     <string name="nearby_keep_open_dismiss">Got it</string>
     <string name="nearby_undiscoverable">Your phone can\'t be discovered by others, but you can still reach them.</string>

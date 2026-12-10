@@ -19,6 +19,9 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -28,6 +31,9 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -42,16 +48,20 @@ import app.hushh.messaging.DirectMessage
 import app.hushh.messaging.Person
 import app.hushh.messaging.Status
 import hushh.shared.generated.resources.Res
+import hushh.shared.generated.resources.nearby_block
 import hushh.shared.generated.resources.people_favourite
 import hushh.shared.generated.resources.people_unfavourite
 import hushh.shared.generated.resources.thread_away
 import hushh.shared.generated.resources.thread_back
+import hushh.shared.generated.resources.thread_blocked
 import hushh.shared.generated.resources.thread_composer_hint
 import hushh.shared.generated.resources.thread_lock
+import hushh.shared.generated.resources.thread_more
 import hushh.shared.generated.resources.thread_nearby
 import hushh.shared.generated.resources.thread_not_sent
 import hushh.shared.generated.resources.thread_outbox_full
 import hushh.shared.generated.resources.thread_period_24h
+import hushh.shared.generated.resources.thread_unblock
 import hushh.shared.generated.resources.thread_unverified
 import hushh.shared.generated.resources.thread_unverified_banner
 import hushh.shared.generated.resources.thread_verified
@@ -68,8 +78,10 @@ fun ThreadScreen(
     person: Person,
     messages: List<DirectMessage>,
     outboxFull: Boolean,
+    blocked: Boolean,
     onBack: () -> Unit,
     onFavourite: (Boolean) -> Unit,
+    onBlock: (Boolean) -> Unit,
     onVerify: () -> Unit,
     onShown: () -> Unit,
     onSend: (String) -> Unit,
@@ -81,7 +93,7 @@ fun ThreadScreen(
     LaunchedEffect(messages.size) { if (messages.isNotEmpty()) list.scrollToItem(messages.size + 1) }
 
     Column(Modifier.fillMaxSize().statusBarsPadding()) {
-        Header(person, onBack, onFavourite)
+        Header(person, blocked, onBack, onFavourite, onBlock)
         LazyColumn(
             Modifier.weight(1f).fillMaxWidth(),
             state = list,
@@ -92,7 +104,14 @@ fun ThreadScreen(
             item { LockNote() }
             items(messages, key = { it.id }) { Bubble(it, person.nickname) }
         }
-        if (outboxFull) {
+        if (blocked) {
+            Text(
+                stringResource(Res.string.thread_blocked),
+                Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        } else if (outboxFull) {
             Text(
                 stringResource(Res.string.thread_outbox_full),
                 Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
@@ -106,7 +125,7 @@ fun ThreadScreen(
 }
 
 @Composable
-private fun Header(person: Person, onBack: () -> Unit, onFavourite: (Boolean) -> Unit) {
+private fun Header(person: Person, blocked: Boolean, onBack: () -> Unit, onFavourite: (Boolean) -> Unit, onBlock: (Boolean) -> Unit) {
     Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
         IconButton(onClick = onBack) {
             Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(Res.string.thread_back))
@@ -140,6 +159,21 @@ private fun Header(person: Person, onBack: () -> Unit, onFavourite: (Boolean) ->
                 style = MaterialTheme.typography.titleLarge,
                 color = if (person.favourite) WarningText else MaterialTheme.colorScheme.onSurfaceVariant,
             )
+        }
+        Box {
+            var menu by remember { mutableStateOf(false) }
+            IconButton(onClick = { menu = true }) {
+                Icon(Icons.Filled.MoreVert, contentDescription = stringResource(Res.string.thread_more))
+            }
+            DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                DropdownMenuItem(
+                    text = { Text(stringResource(if (blocked) Res.string.thread_unblock else Res.string.nearby_block), color = if (blocked) Color.Unspecified else Danger) },
+                    onClick = {
+                        menu = false
+                        onBlock(!blocked)
+                    },
+                )
+            }
         }
     }
 }

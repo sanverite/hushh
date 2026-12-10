@@ -34,7 +34,8 @@ class TestPhone(
     val identity: Identity = Identity.generate(),
     locked: Boolean = false,
     val store: SealedStore? = null,
-    blocked: (Fingerprint) -> Boolean = { false },
+    /** Who Identity treats as blocked; by default whom Messaging blocks, as in the app. */
+    blocked: ((Fingerprint) -> Boolean)? = null,
 ) {
     val self = LocalPeer(nickname, identity.noisePublicKey, identity.signingPublicKey)
     val identityEvents = mutableListOf<IdentityEvent>()
@@ -44,7 +45,7 @@ class TestPhone(
             identityEvents += it
             messaging.onIdentityEvent(it)
         },
-        blocked = blocked,
+        blocked = blocked ?: { messaging.isBlocked(it) },
     )
     val events = mutableListOf<MeshEvent>()
     val sent = mutableListOf<RadioCommand>()
