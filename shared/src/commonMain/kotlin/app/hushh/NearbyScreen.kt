@@ -17,6 +17,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.outlined.Info
@@ -190,6 +191,8 @@ private fun Composer(onSend: (String) -> Unit) {
             placeholder = { Text(stringResource(Res.string.nearby_composer_hint)) },
             shape = RoundedCornerShape(24.dp),
             maxLines = 4,
+            // Autocorrect learns from what is typed; this text must not outlive a Panic Wipe.
+            keyboardOptions = KeyboardOptions(autoCorrectEnabled = false),
             colors = TextFieldDefaults.colors(
                 focusedIndicatorColor = Color.Transparent,
                 unfocusedIndicatorColor = Color.Transparent,

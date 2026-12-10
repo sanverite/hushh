@@ -46,6 +46,11 @@ class SealedStore(private val dir: Path, private val dataKey: ByteArray) {
         SystemFileSystem.delete(Path(dir, name), mustExist = false)
     }
 
+    /** Zeroes the data key in memory, for Panic Wipe. The store can't be used afterwards. */
+    fun erase() {
+        dataKey.fill(0)
+    }
+
     private fun seal(name: String, plaintext: ByteArray): ByteArray {
         val nonce = LibsodiumRandom.buf(crypto_aead_xchacha20poly1305_ietf_NPUBBYTES)
         val sealed = AuthenticatedEncryptionWithAssociatedData.xChaCha20Poly1305IetfEncrypt(
@@ -71,6 +76,9 @@ class SealedStore(private val dir: Path, private val dataKey: ByteArray) {
         private const val TEMP_SUFFIX = ".tmp"
 
         private fun read(path: Path): ByteArray = SystemFileSystem.source(path).buffered().use { it.readByteArray() }
+
+        /** Whether [dir] holds no files, or doesn't exist. */
+        fun isEmpty(dir: Path) = !SystemFileSystem.exists(dir) || SystemFileSystem.list(dir).isEmpty()
 
         /** Deletes every file in [dir]. */
         fun deleteAll(dir: Path) {

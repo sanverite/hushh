@@ -1,10 +1,23 @@
 package app.hushh
 
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -14,33 +27,76 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import hushh.shared.generated.resources.Res
+import hushh.shared.generated.resources.panic_confirm_body
+import hushh.shared.generated.resources.panic_confirm_cancel
+import hushh.shared.generated.resources.panic_confirm_erase
+import hushh.shared.generated.resources.panic_confirm_title
+import hushh.shared.generated.resources.settings_panic_wipe
+import hushh.shared.generated.resources.settings_panic_wipe_body
+import hushh.shared.generated.resources.settings_panic_wipe_tip
 import hushh.shared.generated.resources.settings_nickname
 import hushh.shared.generated.resources.settings_nickname_hint
 import org.jetbrains.compose.resources.stringResource
 
-/** A first Settings screen with only the Nickname; the full screen comes in #73. */
+/** A first Settings screen with the Nickname and Panic Wipe; the full screen comes in #73. */
 @Composable
-fun SettingsScreen(nickname: String, onNicknameChange: (String) -> Unit) {
+fun SettingsScreen(nickname: String, onPanicWipe: () -> Unit, onNicknameChange: (String) -> Unit) {
     var text by remember(nickname) { mutableStateOf(nickname) }
+    var confirming by remember { mutableStateOf(false) }
     val focus = LocalFocusManager.current
     fun save() {
         val trimmed = text.trim()
         if (trimmed.isNotEmpty() && trimmed != nickname) onNicknameChange(trimmed) else text = nickname
     }
-    Column(Modifier.padding(16.dp)) {
+    Column(Modifier.fillMaxSize().padding(16.dp)) {
         OutlinedTextField(
             value = text,
             onValueChange = { if (it.encodeToByteArray().size <= MAX_NICKNAME_BYTES) text = it },
             label = { Text(stringResource(Res.string.settings_nickname)) },
             supportingText = { Text(stringResource(Res.string.settings_nickname_hint)) },
             singleLine = true,
-            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+            keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, imeAction = ImeAction.Done),
             keyboardActions = KeyboardActions(onDone = { focus.clearFocus() }),
             modifier = Modifier.fillMaxWidth().onFocusChanged { if (!it.isFocused) save() },
+        )
+        Spacer(Modifier.weight(1f))
+        Button(
+            onClick = { confirming = true },
+            modifier = Modifier.fillMaxWidth().height(56.dp),
+            shape = RoundedCornerShape(16.dp),
+            colors = ButtonDefaults.buttonColors(containerColor = Danger.copy(alpha = 0.16f), contentColor = Danger),
+        ) {
+            Text(stringResource(Res.string.settings_panic_wipe), fontWeight = FontWeight.SemiBold)
+        }
+        Spacer(Modifier.size(8.dp))
+        Text(stringResource(Res.string.settings_panic_wipe_body), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Spacer(Modifier.size(8.dp))
+        Text(stringResource(Res.string.settings_panic_wipe_tip), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+    if (confirming) {
+        AlertDialog(
+            onDismissRequest = { confirming = false },
+            icon = { Icon(Icons.Outlined.Delete, contentDescription = null, tint = Danger) },
+            title = { Text(stringResource(Res.string.panic_confirm_title)) },
+            text = { Text(stringResource(Res.string.panic_confirm_body)) },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        confirming = false
+                        onPanicWipe()
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = Danger, contentColor = Color.White),
+                ) { Text(stringResource(Res.string.panic_confirm_erase)) }
+            },
+            dismissButton = {
+                OutlinedButton(onClick = { confirming = false }) { Text(stringResource(Res.string.panic_confirm_cancel)) }
+            },
         )
     }
 }

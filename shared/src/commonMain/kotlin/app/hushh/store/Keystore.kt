@@ -2,7 +2,7 @@ package app.hushh.store
 
 /**
  * The platform keystore that holds the data key (ADR-0006). One adapter per OS: the Android
- * Keystore here, the iOS Keychain in #51.
+ * Keystore and the iOS Keychain.
  */
 interface Keystore {
     fun load(): KeyResult

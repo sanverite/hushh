@@ -1,6 +1,10 @@
 package app.hushh
 
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -16,11 +20,13 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
@@ -34,7 +40,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.produceState
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -45,7 +51,9 @@ import app.hushh.store.SealedStore
 import app.hushh.store.loadOrCreateMe
 import app.hushh.store.openStore
 import app.hushh.store.saveMe
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -54,6 +62,11 @@ import kotlinx.io.files.Path
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -70,6 +83,9 @@ import kotlin.time.Clock
 import hushh.shared.generated.resources.Res
 import hushh.shared.generated.resources.app_logo_letter
 import hushh.shared.generated.resources.nearby_count
+import hushh.shared.generated.resources.panic_erasing_body
+import hushh.shared.generated.resources.panic_erasing_title
+import hushh.shared.generated.resources.panic_hold_hint
 import hushh.shared.generated.resources.tab_nearby
 import hushh.shared.generated.resources.tab_people
 import hushh.shared.generated.resources.tab_settings
@@ -77,6 +93,9 @@ import org.jetbrains.compose.resources.StringResource
 import org.jetbrains.compose.resources.stringResource
 
 private val Accent = Color(0xFF3ED6C0)
+
+/** Red is only for Panic Wipe and other danger. */
+internal val Danger = Color(0xFFFF5C5C)
 
 private val DarkColors = darkColorScheme(
     primary = Accent,
@@ -98,22 +117,31 @@ private val LightColors = lightColorScheme(
     onSecondaryContainer = Color(0xFF0E8F7E),
 )
 
-/** Where the app keeps its sealed store: the platform keystore and a folder. Not wired on iOS until #51. */
+/** Where the app keeps its sealed store: the platform keystore and a folder. */
 class Storage(val keystore: Keystore, val dirPath: String)
 
-/** The Mesh core, the Nearby feed built from its events, and where this phone's Identity was loaded from. */
-private class Mesh(val core: MeshCore, val feed: NearbyFeed, val store: SealedStore?, val me: Me)
+/** The Mesh core, the Nearby feed built from its events, its radio, and where this phone's Identity was loaded from. */
+private class Mesh(val core: MeshCore, val feed: NearbyFeed, val radio: Radio?, val store: SealedStore?, val me: Me)
 
 private var started: Mesh? = null
 
 /** Held while starting, so an activity recreated meanwhile waits instead of starting a second Mesh. */
 private val starting = Mutex()
 
+/** A platform's Bluetooth adapter, started for one core. */
+interface Radio {
+    /** Called by the core. */
+    fun handle(command: RadioCommand)
+
+    /** Drops every Link and stops advertising and scanning for good; later commands are ignored. For Panic Wipe. */
+    fun close()
+}
+
 /**
- * Starts the platform's Bluetooth adapter for a core: returns where the core's radio commands go.
- * It may report what the Nearby screen shows about the radio through the feed.
+ * Starts the platform's Bluetooth adapter for a core. It may report what the Nearby screen shows
+ * about the radio through the feed.
  */
-typealias StartRadio = (MeshCore, NearbyFeed) -> (RadioCommand) -> Unit
+typealias StartRadio = (MeshCore, NearbyFeed) -> Radio
 
 /**
  * Loads this phone's Identity and Nickname from the sealed store (creating them on first launch)
@@ -126,11 +154,29 @@ private suspend fun startMesh(storage: Storage?, startRadio: StartRadio?): Mesh 
     val identity = me.identity
     val self = LocalPeer(me.nickname, identity.noisePublicKey, identity.signingPublicKey)
     val feed = NearbyFeed(self.peerId, self.nickname)
-    var radio: (RadioCommand) -> Unit = {}
-    val core = MeshCore(self, identity::sign, { sig, data, key -> Identity.verify(sig, data, key) }, radio = { radio(it) }, events = feed::onEvent)
-    if (startRadio != null) radio = startRadio(core, feed)
-    Mesh(core, feed, store, me).also { started = it }
+    var radio: Radio? = null
+    val core = MeshCore(self, identity::sign, { sig, data, key -> Identity.verify(sig, data, key) }, radio = { radio?.handle(it) }, events = feed::onEvent)
+    radio = startRadio?.invoke(core, feed)
+    Mesh(core, feed, radio, store, me).also { started = it }
 } }
+
+/**
+ * Panic Wipe (FR-10, ADR-0006). At once, on the calling (main) thread: stops the Mesh, zeroes the
+ * keys in memory and deletes every keystore item, which leaves every file unreadable; then
+ * [onKeysErased], for the UI. Then deletes the files in the background, even if the caller is
+ * cancelled. Holds [starting] throughout, so no new Identity is made until the files are gone.
+ * Notifications and the foreground service join here when they exist (#67, #75).
+ * Start it undispatched, so the lock is taken before anything else can run.
+ */
+private suspend fun panicWipe(mesh: Mesh, storage: Storage?, onKeysErased: () -> Unit) = starting.withLock {
+    started = null
+    mesh.radio?.close()
+    mesh.me.identity.erase()
+    mesh.store?.erase()
+    storage?.keystore?.deleteAll()
+    onKeysErased()
+    if (storage != null) withContext(NonCancellable + Dispatchers.Default) { SealedStore.deleteAll(Path(storage.dirPath)) }
+}
 
 /** Waits while the keystore is locked: an Identity is never created until the key can be read. */
 private suspend fun openAndLoad(storage: Storage?): Pair<SealedStore?, Me> {
@@ -146,40 +192,107 @@ private suspend fun openAndLoad(storage: Storage?): Pair<SealedStore?, Me> {
 @Composable
 fun App(storage: Storage? = null, startRadio: StartRadio? = null) {
     MaterialTheme(colorScheme = if (isSystemInDarkTheme()) DarkColors else LightColors) {
-        val mesh = produceState<Mesh?>(null) { value = startMesh(storage, startRadio) }.value
+        var mesh by remember { mutableStateOf<Mesh?>(null) }
+        var erasing by remember { mutableStateOf(false) }
+        // Starts the Mesh, and again once a Panic Wipe has deleted every file.
+        LaunchedEffect(erasing) { if (!erasing) mesh = startMesh(storage, startRadio) }
         val state = mesh?.feed?.state?.collectAsState()?.value
         val scope = rememberCoroutineScope()
         // Time reaches the core only through tick, about every 100 ms (the core thread comes in #70).
         LaunchedEffect(mesh) {
-            while (mesh != null) {
-                mesh.core.tick(Clock.System.now().toEpochMilliseconds())
+            val running = mesh ?: return@LaunchedEffect
+            while (true) {
+                running.core.tick(Clock.System.now().toEpochMilliseconds())
                 delay(100)
             }
         }
         // The Nickname shown in Settings. A change is saved at once; announces use it from the next launch.
         var nickname by remember(mesh) { mutableStateOf(mesh?.me?.nickname ?: "") }
         var tab by rememberSaveable { mutableStateOf(Tab.Nearby) }
+        var holding by remember { mutableStateOf(false) }
+        val wipe = wipe@{
+            val wiped = mesh ?: return@wipe
+            scope.launch(start = CoroutineStart.UNDISPATCHED) {
+                panicWipe(wiped, storage) {
+                    mesh = null
+                    erasing = true
+                    tab = Tab.Nearby
+                }
+                erasing = false
+            }
+            Unit
+        }
+        if (erasing) {
+            ErasingScreen()
+            return@MaterialTheme
+        }
         Scaffold(
-            topBar = { TopBar(tab, state?.peerCount ?: 0) },
+            topBar = { TopBar(tab, state?.peerCount ?: 0, holding, { holding = it }, wipe) },
             bottomBar = { BottomBar(tab) { tab = it } },
         ) { padding ->
             Box(Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding).imePadding()) {
-                if (mesh == null || state == null) return@Box
-                when (tab) {
-                    Tab.Nearby -> NearbyScreen(
-                        state.nearby, state.discoverable, state.keepOpenHint,
-                        // Dismissed until the app restarts; remembering it longer waits for iOS storage (#51).
-                        onDismissKeepOpen = { mesh.feed.keepOpenHint(false) },
-                        onSend = { mesh.feed.post(mesh.core, it) },
-                    )
-                    Tab.People -> PeopleScreen(state.peers)
-                    Tab.Settings -> SettingsScreen(nickname) { new ->
-                        nickname = new
-                        val store = mesh.store ?: return@SettingsScreen
-                        scope.launch(Dispatchers.Default) { saveMe(store, Me(mesh.me.identity, new)) }
+                val running = mesh
+                if (running != null && state != null) {
+                    when (tab) {
+                        Tab.Nearby -> NearbyScreen(
+                            state.nearby, state.discoverable, state.keepOpenHint,
+                            // Dismissed until the app restarts; remembering it longer waits for settings storage.
+                            onDismissKeepOpen = { running.feed.keepOpenHint(false) },
+                            onSend = { running.feed.post(running.core, it) },
+                        )
+                        Tab.People -> PeopleScreen(state.peers)
+                        Tab.Settings -> SettingsScreen(nickname, onPanicWipe = wipe) { new ->
+                            nickname = new
+                            val store = running.store ?: return@SettingsScreen
+                            scope.launch(Dispatchers.Default) { saveMe(store, Me(running.me.identity, new)) }
+                        }
                     }
                 }
+                if (holding) HoldHint(Modifier.align(Alignment.TopCenter))
             }
+        }
+    }
+}
+
+/** Shown while the logo is held: the wipe happens unless they let go. */
+@Composable
+private fun HoldHint(modifier: Modifier) {
+    Surface(modifier.fillMaxWidth().padding(horizontal = 12.dp), shape = RoundedCornerShape(12.dp), color = Danger) {
+        Text(
+            stringResource(Res.string.panic_hold_hint),
+            Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+            style = MaterialTheme.typography.bodyMedium,
+            fontWeight = FontWeight.SemiBold,
+            color = Color.White,
+        )
+    }
+}
+
+/** Shown from the moment the keys are erased until every file is deleted. */
+@Composable
+private fun ErasingScreen() {
+    Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+        Column(
+            Modifier.fillMaxSize().padding(48.dp),
+            verticalArrangement = Arrangement.Center,
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Surface(Modifier.size(40.dp), shape = CircleShape, color = Danger) {
+                Box(contentAlignment = Alignment.Center) {
+                    Text(stringResource(Res.string.app_logo_letter), fontWeight = FontWeight.Bold, color = Color.White)
+                }
+            }
+            Spacer(Modifier.size(20.dp))
+            Text(stringResource(Res.string.panic_erasing_title), style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+            Spacer(Modifier.size(12.dp))
+            Text(
+                stringResource(Res.string.panic_erasing_body),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center,
+            )
+            Spacer(Modifier.size(20.dp))
+            LinearProgressIndicator(Modifier.fillMaxWidth(), color = Danger)
         }
     }
 }
@@ -192,17 +305,13 @@ private val Tab.label: StringResource
     }
 
 @Composable
-private fun TopBar(tab: Tab, peerCount: Int) {
+private fun TopBar(tab: Tab, peerCount: Int, holding: Boolean, onHoldingChange: (Boolean) -> Unit, onWipe: () -> Unit) {
     Row(
-        Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 16.dp, vertical = 12.dp),
+        Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 12.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Surface(Modifier.size(32.dp), shape = CircleShape, color = MaterialTheme.colorScheme.primary) {
-            Box(contentAlignment = Alignment.Center) {
-                Text(stringResource(Res.string.app_logo_letter), fontWeight = FontWeight.Bold)
-            }
-        }
-        Spacer(Modifier.width(14.dp))
+        PanicLogo(holding, onHoldingChange, onWipe)
+        Spacer(Modifier.width(10.dp))
         Text(stringResource(tab.label), style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
         if (peerCount > 0) {
             Surface(shape = CircleShape, color = MaterialTheme.colorScheme.secondaryContainer) {
@@ -219,6 +328,43 @@ private fun TopBar(tab: Tab, peerCount: Int) {
         }
     }
 }
+
+/** The logo. Held for 2 s, a red ring fills around it and Panic Wipe runs; letting go early cancels. */
+@Composable
+private fun PanicLogo(holding: Boolean, onHoldingChange: (Boolean) -> Unit, onWipe: () -> Unit) {
+    val progress = remember { Animatable(0f) }
+    val setHolding by rememberUpdatedState(onHoldingChange)
+    LaunchedEffect(holding) {
+        if (!holding) return@LaunchedEffect progress.snapTo(0f)
+        progress.animateTo(1f, tween(HOLD_MILLIS, easing = LinearEasing))
+        onWipe()
+        setHolding(false)
+    }
+    Box(
+        Modifier.size(44.dp)
+            .pointerInput(Unit) {
+                detectTapGestures(onPress = {
+                    setHolding(true)
+                    tryAwaitRelease()
+                    setHolding(false)
+                })
+            }
+            .drawBehind {
+                val stroke = 3.dp.toPx()
+                drawArc(Danger, -90f, 360f * progress.value, useCenter = false, topLeft = Offset(stroke / 2, stroke / 2),
+                    size = Size(size.width - stroke, size.height - stroke), style = Stroke(stroke))
+            },
+        contentAlignment = Alignment.Center,
+    ) {
+        Surface(Modifier.size(32.dp), shape = CircleShape, color = MaterialTheme.colorScheme.primary) {
+            Box(contentAlignment = Alignment.Center) {
+                Text(stringResource(Res.string.app_logo_letter), fontWeight = FontWeight.Bold)
+            }
+        }
+    }
+}
+
+private const val HOLD_MILLIS = 2_000
 
 @Composable
 private fun BottomBar(selected: Tab, onSelect: (Tab) -> Unit) {

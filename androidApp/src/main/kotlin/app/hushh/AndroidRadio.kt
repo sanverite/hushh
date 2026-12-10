@@ -54,7 +54,7 @@ import java.util.UUID
  * object that our own writes also set, so in a rare race one received packet is lost.
  */
 @SuppressLint("MissingPermission") // every Bluetooth call happens only while hasPermissions() holds
-class AndroidRadio(private val context: Context, private val core: MeshCore, private val feed: NearbyFeed) {
+class AndroidRadio(private val context: Context, private val core: MeshCore, private val feed: NearbyFeed) : Radio {
     private val main = Handler(Looper.getMainLooper())
     private val bluetooth = context.getSystemService(BluetoothManager::class.java)
     private val power = context.getSystemService(PowerManager::class.java)
@@ -87,15 +87,18 @@ class AndroidRadio(private val context: Context, private val core: MeshCore, pri
         var prepared = ByteArray(0)
     }
 
+    private var closed = false
+
+    // A quick off and on can fall between two checks; the broadcast never misses it.
+    private val receiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            if (intent.getIntExtra(BluetoothAdapter.EXTRA_STATE, -1) == BluetoothAdapter.STATE_TURNING_OFF) turnedOff()
+            check()
+        }
+    }
+
     /** Checks the radio once a second from now on: on, allowed, and how to scan. */
     fun begin() {
-        // A quick off and on can fall between two checks; the broadcast never misses it.
-        val receiver = object : BroadcastReceiver() {
-            override fun onReceive(context: Context, intent: Intent) {
-                if (intent.getIntExtra(BluetoothAdapter.EXTRA_STATE, -1) == BluetoothAdapter.STATE_TURNING_OFF) turnedOff()
-                check()
-            }
-        }
         ContextCompat.registerReceiver(
             context, receiver, IntentFilter(BluetoothAdapter.ACTION_STATE_CHANGED), ContextCompat.RECEIVER_NOT_EXPORTED,
         )
@@ -108,13 +111,21 @@ class AndroidRadio(private val context: Context, private val core: MeshCore, pri
     }
 
     /** Called by the core, on the main thread. Anything that calls the core back is posted, never reentrant. */
-    fun handle(command: RadioCommand) {
+    override fun handle(command: RadioCommand) {
+        if (closed) return
         when (command) {
             RadioCommand.Start -> start()
             is RadioCommand.Connect -> connect(command.deviceId)
             is RadioCommand.Disconnect -> disconnect(command.linkId)
             is RadioCommand.Write -> write(command.linkId, command.bytes)
         }
+    }
+
+    override fun close() {
+        closed = true
+        context.unregisterReceiver(receiver)
+        main.removeCallbacksAndMessages(null)
+        stop()
     }
 
     /**

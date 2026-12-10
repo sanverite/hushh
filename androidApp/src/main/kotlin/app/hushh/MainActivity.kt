@@ -1,16 +1,30 @@
 package app.hushh
 
+import android.os.Build
 import android.os.Bundle
+import android.view.WindowManager
+import android.view.inputmethod.EditorInfo
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.ui.ExperimentalComposeUiApi
+import androidx.compose.ui.platform.InterceptPlatformTextInput
+import androidx.compose.ui.platform.PlatformTextInputMethodRequest
 import app.hushh.store.AndroidKeystore
 
 class MainActivity : ComponentActivity() {
+    @OptIn(ExperimentalComposeUiApi::class)
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
+        // Recents keeps no picture of a chat, which would outlive a Panic Wipe. Below Android 13 only
+        // FLAG_SECURE does that, and it also blocks screenshots.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            setRecentsScreenshotEnabled(false)
+        } else {
+            window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        }
         // Until first launch asks properly (#72): ask once here. The adapter checks every second,
         // so it starts as soon as they are granted.
         if (!AndroidRadio.hasPermissions(this)) {
@@ -19,7 +33,16 @@ class MainActivity : ComponentActivity() {
         val storage = Storage(AndroidKeystore(filesDir), "${filesDir.path}/store")
         val context = applicationContext
         setContent {
-            App(storage) { core, feed -> AndroidRadio(context, core, feed).also { it.begin() }::handle }
+            // Every text field asks the keyboard not to learn what is typed (Compose has no option for it).
+            InterceptPlatformTextInput({ request, next ->
+                next.startInputMethod(object : PlatformTextInputMethodRequest {
+                    override fun createInputConnection(outAttributes: EditorInfo) = request.createInputConnection(outAttributes).also {
+                        outAttributes.imeOptions = outAttributes.imeOptions or EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
+                    }
+                })
+            }) {
+                App(storage) { core, feed -> AndroidRadio(context, core, feed).also { it.begin() } }
+            }
         }
     }
 }

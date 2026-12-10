@@ -107,22 +107,46 @@ class IosRadio(private val core: MeshCore, private val feed: NearbyFeed) :
         var waiting: ByteArray? = null
     }
 
+    private var closed = false
+    private val observers = mutableListOf<Any>()
+
     fun begin() {
         feed.keepOpenHint(true)
         central = CBCentralManager(this, null, mapOf<Any?, Any>(CBCentralManagerOptionRestoreIdentifierKey to "app.hushh.central"))
         peripheralManager = CBPeripheralManager(this, null, mapOf<Any?, Any>(CBPeripheralManagerOptionRestoreIdentifierKey to "app.hushh.peripheral"))
         val center = NSNotificationCenter.defaultCenter
-        center.addObserverForName(UIApplicationDidEnterBackgroundNotification, null, NSOperationQueue.mainQueue) { _ -> armPendingConnects() }
-        center.addObserverForName(UIApplicationWillEnterForegroundNotification, null, NSOperationQueue.mainQueue) { _ -> cancelPendingConnects() }
+        observers += center.addObserverForName(UIApplicationDidEnterBackgroundNotification, null, NSOperationQueue.mainQueue) { _ -> armPendingConnects() }
+        observers += center.addObserverForName(UIApplicationWillEnterForegroundNotification, null, NSOperationQueue.mainQueue) { _ -> cancelPendingConnects() }
     }
 
     fun handle(command: RadioCommand) {
+        if (closed) return
         when (command) {
             RadioCommand.Start -> start()
             is RadioCommand.Connect -> connect(command.deviceId)
             is RadioCommand.Disconnect -> disconnect(command.linkId)
             is RadioCommand.Write -> write(command.linkId, command.bytes)
         }
+    }
+
+    /** As [Radio.close]. */
+    fun close() {
+        closed = true
+        observers.forEach { NSNotificationCenter.defaultCenter.removeObserver(it) }
+        central.delegate = null
+        peripheralManager.delegate = null
+        if (central.state == CBManagerStatePoweredOn) {
+            central.stopScan()
+            for (link in outgoing.values) cancel(link.peripheral)
+        }
+        if (peripheralManager.state == CBManagerStatePoweredOn) {
+            peripheralManager.stopAdvertising()
+            peripheralManager.removeAllServices()
+        }
+        outgoing.clear()
+        pending.clear()
+        incoming.clear()
+        seen.clear()
     }
 
     /** The core, ticked first if our tick loop stopped (in the background). */

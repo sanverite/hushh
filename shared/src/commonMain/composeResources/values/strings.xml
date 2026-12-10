@@ -19,4 +19,14 @@
     <string name="people_status_nearby">Nearby now</string>
     <string name="settings_nickname">Nickname</string>
     <string name="settings_nickname_hint">Shown next to your messages. Not unique, and anyone can pick the same.</string>
+    <string name="settings_panic_wipe">Panic Wipe</string>
+    <string name="settings_panic_wipe_body">Erases all messages, your identity, favourites and settings. Cannot be undone.</string>
+    <string name="settings_panic_wipe_tip">Tip: hold the logo for 2 seconds to Panic Wipe from anywhere.</string>
+    <string name="panic_confirm_title">Erase everything?</string>
+    <string name="panic_confirm_body">All messages, your identity, favourites and settings will be deleted from this phone. This cannot be undone.</string>
+    <string name="panic_confirm_erase">Erase everything</string>
+    <string name="panic_confirm_cancel">Cancel</string>
+    <string name="panic_hold_hint">Keep holding to erase everything. Let go to cancel.</string>
+    <string name="panic_erasing_title">Erasing…</string>
+    <string name="panic_erasing_body">Messages, identity, favourites and settings are being deleted.</string>
 </resources>

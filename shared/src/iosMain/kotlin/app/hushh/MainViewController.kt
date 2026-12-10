@@ -1,7 +1,21 @@
 package app.hushh
 
 import androidx.compose.ui.window.ComposeUIViewController
+import app.hushh.mesh.RadioCommand
+import app.hushh.store.IosKeychain
+import platform.Foundation.NSApplicationSupportDirectory
+import platform.Foundation.NSSearchPathForDirectoriesInDomains
+import platform.Foundation.NSUserDomainMask
 
 fun MainViewController() = ComposeUIViewController {
-    App(startRadio = { core, feed -> IosRadio(core, feed).also { it.begin() }::handle })
+    // Application Support is kept across launches and removed on uninstall; the Keychain is not (FR-10).
+    val support = NSSearchPathForDirectoriesInDomains(NSApplicationSupportDirectory, NSUserDomainMask, true).first() as String
+    App(Storage(IosKeychain(), "$support/hushh/store")) { core, feed ->
+        // An NSObject can't implement a Kotlin interface, so the adapter is wrapped.
+        val radio = IosRadio(core, feed).also { it.begin() }
+        object : Radio {
+            override fun handle(command: RadioCommand) = radio.handle(command)
+            override fun close() = radio.close()
+        }
+    }
 }
