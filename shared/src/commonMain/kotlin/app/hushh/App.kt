@@ -337,6 +337,7 @@ fun App(storage: Storage? = null, scanQr: ScanQr? = null, startRadio: StartRadio
                 ThreadScreen(
                     running.messaging.person(open),
                     state.conversations[open]?.messages.orEmpty(),
+                    running.messaging.outboxFull(open),
                     onBack = { thread = null },
                     onFavourite = { running.messaging.setFavourite(open, it) },
                     onVerify = { verifying = true },

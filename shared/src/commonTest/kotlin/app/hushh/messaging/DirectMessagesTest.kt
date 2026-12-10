@@ -30,6 +30,12 @@ class DirectMessagesTest {
         listOf(0 to 1, 1 to 2),
     )
 
+    /**
+     * Long enough for the outbox's second send, 10 s after session ready: relays add random delay, so
+     * the first copy can overtake the handshake's last message and be lost.
+     */
+    private val WITH_RESEND = 15_000L
+
     private fun TestPhone.messages(with: TestPhone) = state.conversations[with.fingerprint]?.messages.orEmpty()
 
     /** Noise messages [phone] received: receipts, here, since it sent the messages. */
@@ -42,7 +48,7 @@ class DirectMessagesTest {
         val sent = assertNotNull(asha.messaging.sendDirect(bilal.fingerprint, "Are you near the east gate?"))
         assertEquals(Status.Pending, asha.messages(bilal).single().status)
 
-        mesh.settle(3_000)
+        mesh.settle(WITH_RESEND)
         val received = bilal.messages(asha).single()
         assertEquals(sent.id, received.id)
         assertEquals("Are you near the east gate?", received.text)
@@ -65,7 +71,7 @@ class DirectMessagesTest {
         val mesh = mesh()
         val (asha, _, bilal) = mesh.phones
         asha.messaging.sendDirect(bilal.fingerprint, "hi")
-        mesh.settle(3_000)
+        mesh.settle(WITH_RESEND)
         val before = noiseFrom(asha)
         mesh.settle(5_000)
         assertEquals(Status.Delivered, asha.messages(bilal).single().status, "not read until it is shown")
@@ -81,7 +87,7 @@ class DirectMessagesTest {
         val mesh = mesh()
         val (asha, _, bilal) = mesh.phones
         asha.messaging.sendDirect(bilal.fingerprint, "hi")
-        mesh.settle(3_000)
+        mesh.settle(WITH_RESEND)
         // The same payload again, as the outbox resends it.
         val copy = asha.identityCore.encrypt(bilal.fingerprint, DirectPayload.message(asha.messages(bilal).single().id, "hi")!!)!!
         val before = noiseFrom(asha)
@@ -96,7 +102,7 @@ class DirectMessagesTest {
         val mesh = mesh()
         val (asha, _, bilal) = mesh.phones
         asha.messaging.sendDirect(bilal.fingerprint, "hi")
-        mesh.settle(3_000)
+        mesh.settle(WITH_RESEND)
         bilal.messaging.sendDirect(asha.fingerprint, "hello")
         mesh.settle()
 
@@ -110,7 +116,7 @@ class DirectMessagesTest {
         // And it carries on after the restart, with a new handshake, once it heard Bilal's next announce.
         mesh.settle(20_000)
         restarted.messaging.sendDirect(bilal.fingerprint, "back")
-        mesh.settle(3_000)
+        mesh.settle(WITH_RESEND)
         assertEquals(listOf("hi", "hello", "back"), bilal.messages(asha).map { it.text })
     }
 

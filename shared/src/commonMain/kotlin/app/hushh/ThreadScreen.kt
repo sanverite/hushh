@@ -49,6 +49,8 @@ import hushh.shared.generated.resources.thread_back
 import hushh.shared.generated.resources.thread_composer_hint
 import hushh.shared.generated.resources.thread_lock
 import hushh.shared.generated.resources.thread_nearby
+import hushh.shared.generated.resources.thread_not_sent
+import hushh.shared.generated.resources.thread_outbox_full
 import hushh.shared.generated.resources.thread_period_24h
 import hushh.shared.generated.resources.thread_unverified
 import hushh.shared.generated.resources.thread_unverified_banner
@@ -65,6 +67,7 @@ import org.jetbrains.compose.resources.stringResource
 fun ThreadScreen(
     person: Person,
     messages: List<DirectMessage>,
+    outboxFull: Boolean,
     onBack: () -> Unit,
     onFavourite: (Boolean) -> Unit,
     onVerify: () -> Unit,
@@ -89,7 +92,16 @@ fun ThreadScreen(
             item { LockNote() }
             items(messages, key = { it.id }) { Bubble(it, person.nickname) }
         }
-        Composer(onSend, hint = stringResource(Res.string.thread_composer_hint, person.nickname))
+        if (outboxFull) {
+            Text(
+                stringResource(Res.string.thread_outbox_full),
+                Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+                style = MaterialTheme.typography.bodyMedium,
+                color = Danger,
+            )
+        } else {
+            Composer(onSend, hint = stringResource(Res.string.thread_composer_hint, person.nickname))
+        }
     }
 }
 
@@ -174,6 +186,9 @@ private fun Bubble(message: DirectMessage, nickname: String) {
                     if (message.outgoing && message.status == Status.Pending) {
                         Text(stringResource(Res.string.thread_will_send) + "  ", style = MaterialTheme.typography.labelSmall, color = muted)
                     }
+                    if (message.status == Status.NotSent) {
+                        Text(stringResource(Res.string.thread_not_sent) + "  ", style = MaterialTheme.typography.labelSmall, color = Danger)
+                    }
                     Text(timeOf(message.sentAt), style = MaterialTheme.typography.labelSmall, color = muted)
                     if (message.outgoing) StatusMark(message.status, muted)
                 }
@@ -189,6 +204,7 @@ private fun StatusMark(status: Status, muted: Color) {
         Status.Pending -> "🕓" to muted
         Status.Delivered -> "✓" to muted
         Status.Read -> "✓✓" to MaterialTheme.colorScheme.primary
+        Status.NotSent -> "!" to Danger
     }
     Text(" $mark", style = MaterialTheme.typography.labelSmall, color = color)
 }

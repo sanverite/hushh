@@ -103,6 +103,10 @@ class TestPhone(
         if (linksUp.add(link)) core.linkConnected(link, incoming = incoming)
     }
 
+    fun linkDown(link: String) {
+        if (linksUp.remove(link)) core.linkDisconnected(link)
+    }
+
     /** [bytes] arrive on [link]. Like a real adapter, reports the Link first if it hasn't yet: the other side connected in. */
     fun receive(link: String, bytes: ByteArray) {
         linkUp(link, incoming = true)
@@ -155,6 +159,12 @@ class TestMesh(phones: List<TestPhone>, private val edges: List<Pair<Int, Int>>)
         val (from, to) = if (d < n - d || (d == n - d && a < b)) a to b else b to a
         phones[from].linkUp("$from-$to")
         phones[to].linkUp("$to-$from", incoming = true)
+    }
+
+    /** Takes down the Link between phones [a] and [b], as when they walk out of range. */
+    fun disconnect(a: Int, b: Int) {
+        phones[a].linkDown("$a-$b")
+        phones[b].linkDown("$b-$a")
     }
 
     /** Rebuilds phone [i] as after an app restart: the same Identity and store, nothing in memory, the same Links. */

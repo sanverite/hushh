@@ -41,6 +41,16 @@ class Messaging(private val mesh: MeshCore, private val identity: IdentityCore) 
     /** Direct Message conversations, by the other person's fingerprint. Each is one stored record. */
     private val conversations = mutableMapOf<Fingerprint, Conversation>()
 
+    /**
+     * The outbox's schedule: for each pending message, by ID, how many times it was sent while its
+     * recipient was reachable and when it goes next. A stored pending message is its outbox entry,
+     * so the outbox survives a restart; the schedule starts again after one.
+     */
+    private val attempts = mutableMapOf<String, Pair<Int, Long>>()
+
+    /** Per-sender limit on Direct Messages: tokens left and when they were counted, by fingerprint. */
+    private val buckets = mutableMapOf<Fingerprint, Pair<Double, Long>>()
+
     /** The keystore can be read: loads what Messaging stored. Without a [store], nothing is kept. */
     fun unlock(store: SealedStore?) {
         this.store = store
@@ -58,6 +68,7 @@ class Messaging(private val mesh: MeshCore, private val identity: IdentityCore) 
 
     fun tick(now: Long) {
         this.now = now
+        resend()
         if (_state.value.nearby.firstOrNull()?.let { now - it.receivedAt > NEARBY_FOR } == true) {
             _state.update { state -> state.copy(nearby = state.nearby.filter { now - it.receivedAt <= NEARBY_FOR }) }
         }
@@ -67,6 +78,10 @@ class Messaging(private val mesh: MeshCore, private val identity: IdentityCore) 
         when (event) {
             is MeshEvent.PeerReachable -> {
                 nicknames[event.peer.id] = event.peer.nickname
+                identity.fingerprintOf(event.peer.id)?.let { reachable ->
+                    // Back in range: pending messages go now, with the schedule started again.
+                    pending(reachable).forEach { attempts.remove(it.id) }
+                }
                 _state.update { state ->
                     state.copy(peers = (state.peers.filter { it.id != event.peer.id } + event.peer).sortedBy { it.nickname })
                 }
@@ -90,23 +105,53 @@ class Messaging(private val mesh: MeshCore, private val identity: IdentityCore) 
     fun onIdentityEvent(event: IdentityEvent) {
         when (event) {
             is IdentityEvent.Verified -> refreshPeople()
-            // Messages that waited for the handshake.
-            is IdentityEvent.SessionReady -> conversations[event.fingerprint]?.messages?.filter { it.outgoing && it.status == Status.Pending }
-                ?.forEach { sendDirect(event.fingerprint, it) }
+            // Messages that waited for the handshake go now.
+            is IdentityEvent.SessionReady -> pending(event.fingerprint).forEach { attempt(event.fingerprint, it) }
             else -> {}
         }
     }
 
     /**
-     * Sends a Direct Message, encrypted to [to]'s fingerprint, and stores it as pending; null if
-     * empty, too long or locked. With no session yet it goes once the handshake completes.
+     * Stores a Direct Message to [to] as pending, in the outbox, and sends it at once if they are
+     * reachable; null if empty, too long, locked or the outbox is full. A message that couldn't be
+     * stored is shown as not sent and never handed to the Mesh.
      */
     fun sendDirect(to: Fingerprint, text: String): DirectMessage? {
-        if (identity.me == null || text.isBlank() || bytesLeft(text) < 0) return null
+        if (identity.me == null || text.isBlank() || bytesLeft(text) < 0 || outboxFull(to)) return null
         val message = DirectMessage(Uuid.random().toString().uppercase(), outgoing = true, text, now, Status.Pending)
-        if (!save(to) { it + message }) return null
-        sendDirect(to, message)
+        if (!save(to) { it + message }) {
+            val notSent = message.copy(status = Status.NotSent)
+            val old = conversations[to] ?: Conversation(to.hex, person(to).nickname, emptyList())
+            conversations[to] = old.copy(messages = old.messages + notSent)
+            _state.update { it.copy(conversations = conversations.toMap()) }
+            return notSent
+        }
+        if (reachable(to)) attempt(to, message)
         return message
+    }
+
+    /** "Too many unsent messages": 100 waiting for [to], or 1,000 in all. */
+    fun outboxFull(to: Fingerprint): Boolean =
+        pending(to).size >= MAX_UNSENT_PER_RECIPIENT || conversations.keys.sumOf { pending(it).size } >= MAX_UNSENT
+
+    private fun pending(to: Fingerprint) = conversations[to]?.messages?.filter { it.outgoing && it.status == Status.Pending }.orEmpty()
+
+    private fun reachable(fingerprint: Fingerprint) = _state.value.peers.any { it.id == fingerprint.peerId }
+
+    /** The only retry loop in the app: while a recipient is reachable, resends after 5, 10 and 20 s, then every 30 s. */
+    private fun resend() {
+        for (to in conversations.keys.filter(::reachable)) {
+            for (message in pending(to)) {
+                val next = attempts[message.id]
+                if (next == null || now >= next.second) attempt(to, message)
+            }
+        }
+    }
+
+    private fun attempt(to: Fingerprint, message: DirectMessage) {
+        sendDirect(to, message)
+        val made = (attempts[message.id]?.first ?: 0) + 1
+        attempts[message.id] = made to now + RESEND_AFTER[minOf(made, RESEND_AFTER.size) - 1]
     }
 
     /**
@@ -138,6 +183,8 @@ class Messaging(private val mesh: MeshCore, private val identity: IdentityCore) 
         val body = plaintext.copyOfRange(1, plaintext.size)
         when (plaintext[0].toInt()) {
             DirectPayload.PRIVATE_MESSAGE -> {
+                // Extras from a flooding sender are dropped without a receipt; an honest sender's outbox resends them.
+                if (!allowed(from)) return
                 val (id, text) = DirectPayload.parseMessage(body) ?: return
                 val known = conversations[from]?.messages?.any { it.id == id } == true
                 if (!known && !save(from) { it + DirectMessage(id, outgoing = false, text, now, Status.Delivered) }) return
@@ -150,8 +197,21 @@ class Messaging(private val mesh: MeshCore, private val identity: IdentityCore) 
                 // Read is never undone by a late delivered receipt.
                 if (message.status >= status) return
                 save(from) { messages -> messages.map { if (it.id == id) it.copy(status = status) else it } }
+                attempts.remove(id)
             }
         }
+    }
+
+    /** At most 20 Direct Messages in a burst and 1 a second sustained from one fingerprint. */
+    private fun allowed(from: Fingerprint): Boolean {
+        val (tokens, at) = buckets[from] ?: (BURST.toDouble() to now)
+        val available = minOf(BURST.toDouble(), tokens + (now - at) / 1_000.0)
+        if (available < 1) {
+            buckets[from] = available to now
+            return false
+        }
+        buckets[from] = available - 1 to now
+        return true
     }
 
     /**
@@ -269,6 +329,10 @@ class Messaging(private val mesh: MeshCore, private val identity: IdentityCore) 
         private const val SETTINGS = "settings"
         private const val FAVOURITES = "favourites"
         private const val CONVERSATION = "conversation"
+        const val MAX_UNSENT_PER_RECIPIENT = 100
+        const val MAX_UNSENT = 1_000
+        private val RESEND_AFTER = listOf(5_000L, 10_000L, 20_000L, 30_000L)
+        private const val BURST = 20
         private val json = Json { ignoreUnknownKeys = true }
     }
 }
@@ -330,7 +394,14 @@ data class Conversation(private val with: String, val nickname: String, val mess
 @Serializable
 data class DirectMessage(val id: String, val outgoing: Boolean, val text: String, val sentAt: Long, val status: Status)
 
-enum class Status { Pending, Delivered, Read }
+enum class Status {
+    Pending,
+    Delivered,
+    Read,
+
+    /** It couldn't be stored, so it was never sent. Shown until the app restarts. */
+    NotSent,
+}
 
 @Serializable
 private class FavouriteRecord(val fingerprint: String, val addedAt: Long)

@@ -35,6 +35,8 @@
     <string name="thread_period_24h">24 h</string>
     <string name="thread_composer_hint">Message %1$s…</string>
     <string name="thread_will_send">Will send when they\'re nearby</string>
+    <string name="thread_not_sent">Not sent</string>
+    <string name="thread_outbox_full">Too many unsent messages</string>
     <string name="settings_nickname">Nickname</string>
     <string name="settings_nickname_hint">Shown next to your messages. Not unique, and anyone can pick the same.</string>
     <string name="settings_panic_wipe">Panic Wipe</string>
