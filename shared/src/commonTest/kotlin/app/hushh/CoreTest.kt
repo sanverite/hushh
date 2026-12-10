@@ -108,6 +108,26 @@ class CoreTest {
         assertEquals(emptyList(), SystemFileSystem.list(dir).toList())
     }
 
+    @Test
+    fun aNewCoreStartsAfterAPanicWipe() = test {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val first = Core(dispatcher, clock = { START + testScheduler.currentTime })
+        first.start()
+        first.unlock(storage)
+        val before = first.me.filterNotNull().first()
+        first.panicWipe(storage) {}
+
+        val second = Core(dispatcher, clock = { START + testScheduler.currentTime })
+        second.start()
+        try {
+            second.unlock(storage)
+            val after = second.me.filterNotNull().first()
+            assertTrue(Fingerprint.of(after.identity.noisePublicKey) != Fingerprint.of(before.identity.noisePublicKey))
+        } finally {
+            second.panicWipe(null) {}
+        }
+    }
+
     private companion object {
         const val START = 1_765_000_000_000L
         const val HOUR = 3_600_000L

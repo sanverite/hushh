@@ -156,21 +156,23 @@ fun App(
     relay: BackgroundRelay? = null,
     startRadio: StartRadio? = null,
 ) {
-    Localized(language) { MaterialTheme(colorScheme = if (isSystemInDarkTheme()) DarkColors else LightColors) {
-        var core by remember { mutableStateOf<Core?>(null) }
-        var erasing by remember { mutableStateOf(false) }
-        // Starts the Core, and again once a Panic Wipe has deleted every file.
-        LaunchedEffect(erasing) {
-            if (erasing) return@LaunchedEffect
-            if (!LibsodiumInitializer.isInitialized()) LibsodiumInitializer.initialize()
-            core = processCore ?: Core(coreDispatcher, clock = { Clock.System.now().toEpochMilliseconds() }).also {
-                processCore = it
-                it.start()
-                it.unlock(storage)
-            }
+    // The Core, and a Panic Wipe under way, sit outside the screens a language switch rebuilds, so a
+    // switch (as a wipe resetting the language) can't cancel the wipe or start a Core during it.
+    var core by remember { mutableStateOf<Core?>(null) }
+    var erasing by remember { mutableStateOf(false) }
+    val wipeScope = rememberCoroutineScope()
+    // The process's Core, or a new one: at launch, and once a Panic Wipe has deleted every file.
+    suspend fun startCore(): Core {
+        if (!LibsodiumInitializer.isInitialized()) LibsodiumInitializer.initialize()
+        return processCore ?: Core(coreDispatcher, clock = { Clock.System.now().toEpochMilliseconds() }).also {
+            processCore = it
+            it.start()
+            it.unlock(storage)
         }
-        val state = core?.messaging?.state?.collectAsState()?.value
-        LaunchedEffect(state?.language) { language = state?.language ?: Language.System }
+    }
+    LaunchedEffect(Unit) { core = startCore() }
+    val state = core?.messaging?.state?.collectAsState()?.value
+    Localized(state?.language ?: Language.System) { MaterialTheme(colorScheme = if (isSystemInDarkTheme()) DarkColors else LightColors) {
         // The radio starts once first launch is done: on iOS, starting it is what asks for Bluetooth.
         LaunchedEffect(core, state?.started) { if (state?.started == true && startRadio != null) core?.startRadio(startRadio) }
         // Notifies only in the background, and opening the app clears it.
@@ -218,7 +220,7 @@ fun App(
             val wiped = core ?: return@wipe
             processCore = null
             relay?.stop()
-            scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            wipeScope.launch(start = CoroutineStart.UNDISPATCHED) {
                 wiped.panicWipe(storage) {
                     core = null
                     erasing = true
@@ -229,6 +231,9 @@ fun App(
                     groupInfo = false
                     picking = null
                 }
+                // Like a fresh install: first launch, with a new Identity. Started here, not from a change
+                // of erasing, which can go back to false before any frame notices it.
+                core = startCore()
                 erasing = false
             }
             Unit
@@ -424,9 +429,6 @@ fun App(
 }
 
 private enum class Picking { New, Add }
-
-/** The language chosen in Settings, held here so the whole app, theme included, switches at once. */
-private var language by mutableStateOf(Language.System)
 
 /**
  * Shows [content] in [language]'s strings (FR-12, #74): System follows the phone; English and Hindi
