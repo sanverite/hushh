@@ -130,4 +130,6 @@
     <string name="verify_try_again">Try again</string>
     <string name="verify_done">Done</string>
     <string name="people_verified">Verified</string>
+    <string name="settings_background">Keep relaying in background</string>
+    <string name="settings_background_body">Helps messages reach further</string>
 </resources>

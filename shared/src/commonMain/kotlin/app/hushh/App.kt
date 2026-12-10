@@ -131,6 +131,14 @@ interface Notifications {
     fun clear()
 }
 
+/** Keeps the Mesh relaying with the screen off (FR-13): Android's foreground service; none on iOS. */
+interface BackgroundRelay {
+    /** Starts it, if not running. [onStop] is called when Stop in its notification is pressed. */
+    fun start(onStop: () -> Unit)
+
+    fun stop()
+}
+
 /** The running Core, kept across activity recreation. Read and written on the main thread only. */
 private var running: Core? = null
 
@@ -145,6 +153,7 @@ fun App(
     scanQr: ScanQr? = null,
     notifications: Notifications? = null,
     permissions: Permissions? = null,
+    relay: BackgroundRelay? = null,
     startRadio: StartRadio? = null,
 ) {
     Localized(language) { MaterialTheme(colorScheme = if (isSystemInDarkTheme()) DarkColors else LightColors) {
@@ -164,6 +173,15 @@ fun App(
         LaunchedEffect(state?.language) { language = state?.language ?: Language.System }
         // The radio starts once first launch is done: on iOS, starting it is what asks for Bluetooth.
         LaunchedEffect(mesh, state?.started) { if (state?.started == true && startRadio != null) mesh?.startRadio(startRadio) }
+        // Background relaying runs once first launch is done, while Settings has it on.
+        LaunchedEffect(mesh, state?.started, state?.backgroundRelay) {
+            val core = mesh ?: return@LaunchedEffect
+            if (state?.started == true && state.backgroundRelay) {
+                relay?.start { core.post { messaging.setBackgroundRelay(false) } }
+            } else if (state != null) {
+                relay?.stop()
+            }
+        }
         // Notifies only in the background, and opening the app clears it.
         val lifecycle by LocalLifecycleOwner.current.lifecycle.currentStateAsState()
         val foreground = lifecycle.isAtLeast(Lifecycle.State.RESUMED)
@@ -197,6 +215,7 @@ fun App(
         val wipe = wipe@{
             val wiped = mesh ?: return@wipe
             running = null
+            relay?.stop()
             scope.launch(start = CoroutineStart.UNDISPATCHED) {
                 wiped.panicWipe(storage) {
                     mesh = null
@@ -386,6 +405,9 @@ fun App(
                         ) { person, favourite -> running.post { messaging.setFavourite(person.fingerprint, favourite) } }
                         Tab.Settings -> SettingsScreen(
                             nickname, state.language, { chosen -> running.post { messaging.setLanguage(chosen) } }, state.autoDelete, { period -> running.post { messaging.setAutoDelete(period) } },
+                            // Android only: iOS has no background toggle.
+                            backgroundRelay = if (relay != null) state.backgroundRelay else null,
+                            onBackgroundRelay = { on -> running.post { messaging.setBackgroundRelay(on) } },
                             onVerify = { verifying = true }, onPanicWipe = wipe,
                         ) { new ->
                             nickname = new

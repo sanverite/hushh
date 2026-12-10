@@ -21,6 +21,7 @@ import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.DateRange
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -57,6 +58,8 @@ import hushh.shared.generated.resources.panic_confirm_cancel
 import hushh.shared.generated.resources.panic_confirm_erase
 import hushh.shared.generated.resources.panic_confirm_title
 import hushh.shared.generated.resources.settings_auto_delete
+import hushh.shared.generated.resources.settings_background
+import hushh.shared.generated.resources.settings_background_body
 import hushh.shared.generated.resources.settings_nickname
 import hushh.shared.generated.resources.settings_nickname_body
 import hushh.shared.generated.resources.settings_nickname_hint
@@ -72,8 +75,8 @@ import org.jetbrains.compose.resources.StringResource
 import org.jetbrains.compose.resources.stringResource
 
 /**
- * Settings (design screen 5): You (Nickname, Verify a person), App (auto-delete; Language and
- * background relaying join here, #74 and #75), then Panic Wipe with its tip.
+ * Settings (design screen 5): You (Nickname, Verify a person), App (Language, auto-delete and, on
+ * Android, background relaying), then Panic Wipe with its tip.
  */
 @Composable
 fun SettingsScreen(
@@ -82,6 +85,8 @@ fun SettingsScreen(
     onLanguage: (Language) -> Unit,
     autoDelete: AutoDelete,
     onAutoDelete: (AutoDelete) -> Unit,
+    backgroundRelay: Boolean?,
+    onBackgroundRelay: (Boolean) -> Unit,
     onVerify: () -> Unit,
     onPanicWipe: () -> Unit,
     onNicknameChange: (String) -> Unit,
@@ -110,6 +115,13 @@ fun SettingsScreen(
             { Icon(Icons.Outlined.DateRange, contentDescription = null) },
             stringResource(Res.string.settings_auto_delete), value = stringResource(autoDelete.label),
         ) { picking = true }
+        if (backgroundRelay != null) {
+            SettingRow(
+                { Icon(Icons.Outlined.Refresh, contentDescription = null) },
+                stringResource(Res.string.settings_background), stringResource(Res.string.settings_background_body),
+                trailing = { Toggle(backgroundRelay, onBackgroundRelay) },
+            ) { onBackgroundRelay(!backgroundRelay) }
+        }
         HorizontalDivider(Modifier.padding(top = 12.dp))
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             DangerButton(stringResource(Res.string.settings_panic_wipe), { confirming = true })

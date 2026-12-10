@@ -130,4 +130,6 @@
     <string name="verify_try_again">फिर से कोशिश करें</string>
     <string name="verify_done">हो गया</string>
     <string name="people_verified">सत्यापित</string>
+    <string name="settings_background">बैकग्राउंड में मैसेज पहुँचाते रहें</string>
+    <string name="settings_background_body">मैसेज को और दूर पहुँचने में मदद करता है</string>
 </resources>

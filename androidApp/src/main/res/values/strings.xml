@@ -1,4 +1,7 @@
 <resources>
     <string name="app_name">hushh</string>
     <string name="notification_channel">Messages</string>
+    <string name="relay_channel">Relaying</string>
+    <string name="relay_notification">hushh is relaying messages nearby</string>
+    <string name="relay_stop">Stop</string>
 </resources>
