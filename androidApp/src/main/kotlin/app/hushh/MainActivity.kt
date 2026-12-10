@@ -19,7 +19,7 @@ class MainActivity : ComponentActivity() {
         val storage = Storage(AndroidKeystore(filesDir), "${filesDir.path}/store")
         val context = applicationContext
         setContent {
-            App(storage) { core, feed -> AndroidRadio(context, core, feed).also { it.begin() }::handle }
+            App(storage) { core, feed -> AndroidRadio(context, core, feed).also { it.begin() } }
         }
     }
 }

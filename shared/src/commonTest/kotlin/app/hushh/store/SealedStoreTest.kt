@@ -145,6 +145,29 @@ class SealedStoreTest {
     }
 
     @Test
+    fun afterAPanicWipeNothingWrittenBeforeCanBeFound() = withSodium {
+        val keystore = KeyInMemory()
+        val store = ready(openStore(keystore, dir))
+        val me = loadOrCreateMe(store)
+        saveMe(store, Me(me.identity, "rahul-at-the-gate"))
+        store.put(store.recordName("chat", "3f9a12c0".encodeToByteArray()), "Water at the east gate".encodeToByteArray())
+        val secrets = listOf(
+            (keystore.load() as KeyResult.Present).key.copyOf(), me.identity.noisePrivateKey(), me.identity.signingSecretKey(),
+            "rahul-at-the-gate".encodeToByteArray(), "Water at the east gate".encodeToByteArray(),
+        )
+
+        // Panic Wipe as the app runs it: keys in memory and in the keystore first, the files last.
+        me.identity.erase()
+        store.erase()
+        keystore.deleteAll()
+        assertEquals(KeyResult.Absent, keystore.load())
+        assertTrue(me.identity.noisePrivateKey().all { it == 0.toByte() } && me.identity.signingSecretKey().all { it == 0.toByte() })
+        for (name in files()) for (secret in secrets) assertFalse(read(name).contains(secret), "$name holds a secret")
+        SealedStore.deleteAll(dir)
+        assertEquals(emptyList(), files())
+    }
+
+    @Test
     fun aCorruptIdentityRecordCountsAsMissing() = withSodium {
         val keystore = KeyInMemory()
         val store = ready(openStore(keystore, dir))
@@ -154,6 +177,8 @@ class SealedStoreTest {
     }
 
     private fun ready(opened: Opened) = assertIs<Opened.Ready>(opened).store
+
+    private fun ByteArray.contains(part: ByteArray) = (0..size - part.size).any { at -> part.indices.all { this[at + it] == part[it] } }
 }
 
 /** The data key held in memory, standing in for the platform keystore in host tests. */

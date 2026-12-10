@@ -27,6 +27,12 @@ class Identity private constructor(
     fun noisePrivateKey(): ByteArray = noisePrivateKey.asByteArray().copyOf()
     fun signingSecretKey(): ByteArray = signingSecretKey.asByteArray().copyOf()
 
+    /** Zeroes the private keys in memory, for Panic Wipe. Signing afterwards gives garbage. */
+    fun erase() {
+        noisePrivateKey.fill(0u)
+        signingSecretKey.fill(0u)
+    }
+
     companion object {
         fun generate() = Identity(LibsodiumRandom.buf(32), Signature.keypair().secretKey)
 

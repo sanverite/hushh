@@ -46,6 +46,11 @@ class SealedStore(private val dir: Path, private val dataKey: ByteArray) {
         SystemFileSystem.delete(Path(dir, name), mustExist = false)
     }
 
+    /** Zeroes the data key in memory, for Panic Wipe. The store can't be used afterwards. */
+    fun erase() {
+        dataKey.fill(0)
+    }
+
     private fun seal(name: String, plaintext: ByteArray): ByteArray {
         val nonce = LibsodiumRandom.buf(crypto_aead_xchacha20poly1305_ietf_NPUBBYTES)
         val sealed = AuthenticatedEncryptionWithAssociatedData.xChaCha20Poly1305IetfEncrypt(
