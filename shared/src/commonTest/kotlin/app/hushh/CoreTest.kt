@@ -56,6 +56,21 @@ class CoreTest {
     }
 
     @Test
+    fun aNewNicknameIsAnnouncedAndSurvivesARestart() = test {
+        val core = core()
+        core.unlock(storage)
+        core.me.filterNotNull().first()
+        core.post { saveNickname("river-otter") }
+        runCurrent()
+        assertEquals("river-otter", core.me.value?.nickname)
+        assertEquals("river-otter", core.ask { identity.self?.nickname })
+
+        val again = core()
+        again.unlock(storage)
+        assertEquals("river-otter", again.me.filterNotNull().first().nickname)
+    }
+
+    @Test
     fun tickDrivesTiming() = test {
         val core = core()
         core.start()
