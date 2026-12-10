@@ -51,13 +51,13 @@ import platform.UIKit.UIApplicationDidEnterBackgroundNotification
 import platform.UIKit.UIApplicationWillEnterForegroundNotification
 import platform.darwin.NSObject
 import platform.darwin.dispatch_async
-import platform.darwin.dispatch_get_main_queue
+import platform.darwin.dispatch_queue_t
 import platform.posix.memcpy
 
 /**
  * The iOS Bluetooth adapter: carries the Mesh core's radio commands to CoreBluetooth and feeds the
- * core what happens there, as central and peripheral. CoreBluetooth calls back on the main queue,
- * where the core runs; calls back into the core from a command are dispatched, never reentrant.
+ * core what happens there, as central and peripheral. CoreBluetooth calls back on [queue], the core
+ * thread (#70); calls back into the core from a command are dispatched, never reentrant.
  *
  * Link IDs: an outgoing Link has the peripheral's identifier, an incoming one `in:` and the
  * central's. A central becomes a Link when it subscribes (so iOS tells us when it leaves); its
@@ -67,10 +67,10 @@ import platform.posix.memcpy
  * In the background iOS stops our tick loop, so every event first ticks the core. On going to the
  * background, pending connects (no timeout) go to devices seen in the last 15 minutes, so iOS wakes
  * hushh when they come near. Both managers use state restoration; after iOS ends the app, it is
- * restored once the UI starts the Mesh again (starting the Mesh without UI is #70).
+ * restored once the UI starts the Mesh again.
  */
 @OptIn(ExperimentalForeignApi::class, BetaInteropApi::class)
-class IosRadio(private val core: MeshCore, private val messaging: Messaging) :
+class IosRadio(private val core: MeshCore, private val messaging: Messaging, private val queue: dispatch_queue_t) :
     NSObject(), CBCentralManagerDelegateProtocol, CBPeripheralManagerDelegateProtocol, CBPeripheralDelegateProtocol {
 
     private lateinit var central: CBCentralManager
@@ -112,11 +112,11 @@ class IosRadio(private val core: MeshCore, private val messaging: Messaging) :
 
     fun begin() {
         messaging.keepOpenHint(true)
-        central = CBCentralManager(this, null, mapOf<Any?, Any>(CBCentralManagerOptionRestoreIdentifierKey to "app.hushh.central"))
-        peripheralManager = CBPeripheralManager(this, null, mapOf<Any?, Any>(CBPeripheralManagerOptionRestoreIdentifierKey to "app.hushh.peripheral"))
+        central = CBCentralManager(this, queue, mapOf<Any?, Any>(CBCentralManagerOptionRestoreIdentifierKey to "app.hushh.central"))
+        peripheralManager = CBPeripheralManager(this, queue, mapOf<Any?, Any>(CBPeripheralManagerOptionRestoreIdentifierKey to "app.hushh.peripheral"))
         val center = NSNotificationCenter.defaultCenter
-        observers += center.addObserverForName(UIApplicationDidEnterBackgroundNotification, null, NSOperationQueue.mainQueue) { _ -> armPendingConnects() }
-        observers += center.addObserverForName(UIApplicationWillEnterForegroundNotification, null, NSOperationQueue.mainQueue) { _ -> cancelPendingConnects() }
+        observers += center.addObserverForName(UIApplicationDidEnterBackgroundNotification, null, NSOperationQueue.mainQueue) { _ -> later { armPendingConnects() } }
+        observers += center.addObserverForName(UIApplicationWillEnterForegroundNotification, null, NSOperationQueue.mainQueue) { _ -> later { cancelPendingConnects() } }
     }
 
     fun handle(command: RadioCommand) {
@@ -161,7 +161,7 @@ class IosRadio(private val core: MeshCore, private val messaging: Messaging) :
 
     private fun now() = (NSDate().timeIntervalSince1970 * 1000).toLong()
 
-    private fun later(block: () -> Unit) = dispatch_async(dispatch_get_main_queue(), block)
+    private fun later(block: () -> Unit) = dispatch_async(queue, block)
 
     private fun start() {
         started = true

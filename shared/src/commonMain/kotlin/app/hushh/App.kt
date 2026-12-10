@@ -1,5 +1,9 @@
 package app.hushh
 
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.key
+import app.hushh.messaging.Appearance
+import app.hushh.messaging.Language
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.tween
@@ -51,26 +55,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import app.hushh.store.Keystore
 import app.hushh.identity.Fingerprint
+import com.ionspin.kotlin.crypto.LibsodiumInitializer
+import kotlinx.coroutines.CoroutineDispatcher
 import app.hushh.identity.Group
-import app.hushh.identity.Identity
-import app.hushh.identity.IdentityCore
-import app.hushh.identity.IdentityEvent
-import app.hushh.identity.QrCheck
-import app.hushh.identity.Me
-import app.hushh.identity.loadOrCreateMe
-import app.hushh.identity.randomNickname
-import app.hushh.identity.saveMe
-import app.hushh.store.Opened
-import app.hushh.store.SealedStore
-import app.hushh.store.openStore
 import kotlinx.coroutines.CoroutineStart
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
-import kotlinx.coroutines.withContext
-import kotlinx.io.files.Path
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -86,12 +75,8 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.currentStateAsState
-import app.hushh.mesh.MeshCore
-import app.hushh.messaging.Messaging
 import app.hushh.messaging.MessagingState
 import app.hushh.mesh.toHex
-import app.hushh.mesh.RadioCommand
-import com.ionspin.kotlin.crypto.LibsodiumInitializer
 import kotlinx.coroutines.delay
 import kotlin.time.Clock
 import hushh.shared.generated.resources.Res
@@ -147,179 +132,78 @@ interface Notifications {
     fun clear()
 }
 
-/** The Mesh core, the Identity and Messaging modules, and the radio. */
-private class Mesh(val core: MeshCore, val identity: IdentityCore, val messaging: Messaging, val radio: Radio?) {
-    /** Where this phone's Identity was loaded from, once unlocked. */
-    var store: SealedStore? = null
+/** Keeps the Mesh relaying with the screen off (FR-13): Android's foreground service; none on iOS. */
+interface BackgroundRelay {
+    /** Starts it, if not running. [onStop] is called when Stop in its notification is pressed. */
+    fun start(onStop: () -> Unit)
 
-    /** This phone's Identity and Nickname; null while the keystore can't be read. */
-    var me by mutableStateOf<Me?>(null)
-
-    /** The last scan on the Verify screen, until it is left. */
-    var verifyResult by mutableStateOf<VerifyResult?>(null)
-
-    /** Called for each new Direct or Group message; the App shows the notification while in the background. */
-    var newMessage: () -> Unit = {}
-
-    /** Called when received messages were auto-deleted: the notification about them goes too. */
-    var messagesExpired: () -> Unit = {}
-
-    fun scanned(text: String) {
-        verifyResult = when (identity.startVerification(text)) {
-            QrCheck.Valid -> VerifyResult.Checking
-            QrCheck.ClockWrong -> VerifyResult.ClockWrong
-            QrCheck.Invalid -> VerifyResult.NoMatch
-        }
-        // A code with changed keys clears Verified.
-        messaging.refreshPeople()
-    }
-
-    fun onIdentityEvent(event: IdentityEvent) {
-        val checking = verifyResult == VerifyResult.Checking
-        when (event) {
-            is IdentityEvent.Verified -> {
-                if (checking) verifyResult = VerifyResult.Verified(identity.lookup(event.fingerprint)?.nickname.orEmpty())
-            }
-            is IdentityEvent.VerificationFailed -> if (checking) verifyResult = VerifyResult.NoMatch
-            else -> {}
-        }
-        messaging.onIdentityEvent(event)
-    }
+    fun stop()
 }
 
-private var started: Mesh? = null
-
-/** Held while starting, so an activity recreated meanwhile waits instead of starting a second Mesh. */
-private val starting = Mutex()
-
-/** A platform's Bluetooth adapter, started for one core. */
-interface Radio {
-    /** Called by the core. */
-    fun handle(command: RadioCommand)
-
-    /** Drops every Link and stops advertising and scanning for good; later commands are ignored. For Panic Wipe. */
-    fun close()
-}
+/** The running Core, kept across activity recreation. Read and written on the main thread only. */
+private var processCore: Core? = null
 
 /**
- * Starts the platform's Bluetooth adapter for a core. It may report what the Nearby screen shows
- * about the radio through Messaging.
+ * The app. [coreDispatcher] is the platform's core thread (#70): a serial dispatcher off the main
+ * thread, where the Bluetooth adapter calls back too.
  */
-typealias StartRadio = (MeshCore, Messaging) -> Radio
-
-/**
- * Starts the Mesh core with a locked Identity, and the Bluetooth adapter: until [unlock], the Mesh
- * relays other Peers' packets but sends nothing of its own. Without an adapter, no radio.
- */
-private suspend fun startMesh(startRadio: StartRadio?): Mesh = starting.withLock { started ?: run {
-    LibsodiumInitializer.initialize()
-    var mesh: MeshCore? = null
-    var holder: Mesh? = null
-    var messaging: Messaging? = null
-    val identity = IdentityCore(
-        send = { to, type, payload -> mesh?.sendToPeer(to, type, payload) },
-        events = { holder?.onIdentityEvent(it) },
-        blocked = { messaging?.isBlocked(it) == true },
-    )
-    var radio: Radio? = null
-    val core = MeshCore(
-        identity::self, identity::sign, identity::verify,
-        radio = { radio?.handle(it) },
-        events = {
-            identity.onMeshEvent(it)
-            // Messaging opens Noise messages; Identity handles verification and Group state inside.
-            messaging?.onMeshEvent(it)
-        },
-        pinnedSigningKey = identity::pinnedSigningKey,
-    )
-    mesh = core
-    val built = Messaging(
-        core, identity,
-        newMessage = { holder?.newMessage?.invoke() },
-        messagesExpired = { holder?.messagesExpired?.invoke() },
-    ).also { messaging = it }
-    radio = startRadio?.invoke(core, built)
-    Mesh(core, identity, built, radio).also {
-        holder = it
-        started = it
-    }
-} }
-
-/**
- * Unlocks [mesh]'s Identity once the keystore can be read: loads this phone's Identity and Nickname
- * from the sealed store off the main thread, creating them on first launch. Without storage, a fresh
- * Identity per process.
- */
-private suspend fun unlock(mesh: Mesh, storage: Storage?) = starting.withLock {
-    if (mesh.me != null || started !== mesh) return@withLock
-    val (store, me) = withContext(Dispatchers.Default) { openAndLoad(storage) }
-    mesh.store = store
-    mesh.identity.unlock(me, store)
-    mesh.messaging.unlock(store)
-    mesh.me = me
-}
-
-/**
- * Panic Wipe (FR-10, ADR-0006). At once, on the calling (main) thread: stops the Mesh, zeroes the
- * keys in memory and deletes every keystore item, which leaves every file unreadable; then
- * [onKeysErased], for the UI. Then deletes the files in the background, even if the caller is
- * cancelled. Holds [starting] throughout, so no new Identity is made until the files are gone.
- * Notifications and the foreground service join here when they exist (#67, #75).
- * Start it undispatched, so the lock is taken before anything else can run.
- */
-private suspend fun panicWipe(mesh: Mesh, storage: Storage?, onKeysErased: () -> Unit) = starting.withLock {
-    started = null
-    mesh.radio?.close()
-    mesh.me?.identity?.erase()
-    mesh.store?.erase()
-    storage?.keystore?.deleteAll()
-    onKeysErased()
-    if (storage != null) withContext(NonCancellable + Dispatchers.Default) { SealedStore.deleteAll(Path(storage.dirPath)) }
-}
-
-/** Waits while the keystore is locked: an Identity is never created until the key can be read. */
-private suspend fun openAndLoad(storage: Storage?): Pair<SealedStore?, Me> {
-    if (storage == null) return null to Me(Identity.generate(), randomNickname())
-    while (true) {
-        when (val opened = openStore(storage.keystore, Path(storage.dirPath))) {
-            is Opened.Ready -> return opened.store to loadOrCreateMe(opened.store)
-            Opened.Locked -> delay(1_000)
-        }
-    }
-}
-
 @Composable
-fun App(storage: Storage? = null, scanQr: ScanQr? = null, notifications: Notifications? = null, startRadio: StartRadio? = null) {
-    MaterialTheme(colorScheme = if (isSystemInDarkTheme()) DarkColors else LightColors) {
-        var mesh by remember { mutableStateOf<Mesh?>(null) }
-        var erasing by remember { mutableStateOf(false) }
-        // Starts the Mesh, and again once a Panic Wipe has deleted every file.
-        LaunchedEffect(erasing) { if (!erasing) mesh = startMesh(startRadio) }
-        LaunchedEffect(mesh) { mesh?.let { unlock(it, storage) } }
-        val state = mesh?.messaging?.state?.collectAsState()?.value
+fun App(
+    coreDispatcher: CoroutineDispatcher,
+    storage: Storage? = null,
+    scanQr: ScanQr? = null,
+    notifications: Notifications? = null,
+    permissions: Permissions? = null,
+    relay: BackgroundRelay? = null,
+    startRadio: StartRadio? = null,
+) {
+    // The Core, and a Panic Wipe under way, sit outside the screens a language switch rebuilds, so a
+    // switch (as a wipe resetting the language) can't cancel the wipe or start a Core during it.
+    var core by remember { mutableStateOf<Core?>(null) }
+    var erasing by remember { mutableStateOf(false) }
+    val wipeScope = rememberCoroutineScope()
+    // The process's Core, or a new one: at launch, and once a Panic Wipe has deleted every file.
+    suspend fun startCore(): Core {
+        if (!LibsodiumInitializer.isInitialized()) LibsodiumInitializer.initialize()
+        return processCore ?: Core(coreDispatcher, clock = { Clock.System.now().toEpochMilliseconds() }).also {
+            processCore = it
+            it.start()
+            it.unlock(storage)
+        }
+    }
+    LaunchedEffect(Unit) { core = startCore() }
+    val state = core?.messaging?.state?.collectAsState()?.value
+    val dark = when (state?.appearance ?: Appearance.Dark) {
+        Appearance.System -> isSystemInDarkTheme()
+        Appearance.Light -> false
+        Appearance.Dark -> true
+    }
+    Localized(state?.language ?: Language.System) { MaterialTheme(colorScheme = if (dark) DarkColors else LightColors) {
+        // The radio starts once first launch is done: on iOS, starting it is what asks for Bluetooth.
+        LaunchedEffect(core, state?.started) { if (state?.started == true && startRadio != null) core?.startRadio(startRadio) }
         // Notifies only in the background, and opening the app clears it.
         val lifecycle by LocalLifecycleOwner.current.lifecycle.currentStateAsState()
         val foreground = lifecycle.isAtLeast(Lifecycle.State.RESUMED)
         val newMessageText = stringResource(Res.string.notification_new_message)
         LaunchedEffect(foreground) { if (foreground) notifications?.clear() }
-        LaunchedEffect(mesh, foreground, newMessageText) {
-            mesh?.newMessage = { if (!foreground) notifications?.show(newMessageText) }
-            mesh?.messagesExpired = { notifications?.clear() }
-        }
-        val scope = rememberCoroutineScope()
-        // Time reaches the core only through tick, about every 100 ms (the core thread comes in #70).
-        LaunchedEffect(mesh) {
-            val running = mesh ?: return@LaunchedEffect
-            while (true) {
-                val now = Clock.System.now().toEpochMilliseconds()
-                running.core.tick(now)
-                running.identity.tick(now)
-                running.messaging.tick(now)
-                delay(100)
+        // Background relaying runs once first launch is done, while Settings has it on. Tried again on
+        // each return to the app, as after allowing Bluetooth in system settings, and on a language
+        // change, which redraws its notification.
+        LaunchedEffect(core, state?.started, state?.backgroundRelay, foreground, state?.language) {
+            val running = core ?: return@LaunchedEffect
+            if (state?.started == true && state.backgroundRelay) {
+                relay?.start { running.post { messaging.setBackgroundRelay(false) } }
+            } else if (state != null) {
+                relay?.stop()
             }
         }
-        // The Nickname shown in Settings. A change is saved at once; announces use it from the next launch.
-        val me = mesh?.me
+        LaunchedEffect(core, foreground, newMessageText) {
+            core?.newMessage = { if (!foreground) notifications?.show(newMessageText) }
+            core?.messagesExpired = { notifications?.clear() }
+        }
+        val scope = rememberCoroutineScope()
+        // The Nickname shown in Settings and on first launch. A change is saved at once and sent in the next announce.
+        val me = core?.me?.collectAsState()?.value
         var nickname by remember(me) { mutableStateOf(me?.nickname ?: "") }
         var tab by rememberSaveable { mutableStateOf(Tab.Nearby) }
         var holding by remember { mutableStateOf(false) }
@@ -332,17 +216,19 @@ fun App(storage: Storage? = null, scanQr: ScanQr? = null, notifications: Notific
         var groupInfo by rememberSaveable { mutableStateOf(false) }
         var picking by rememberSaveable { mutableStateOf<Picking?>(null) }
         // This phone's code, made again every minute so it is always well inside bitchat's ± 5 min.
-        val code by produceState<String?>(null, mesh, me) {
+        val code by produceState<String?>(null, core, me) {
             while (true) {
-                value = mesh?.identity?.myQr()?.url()
+                value = core?.ask { identity.myQr()?.url() }
                 delay(if (value == null) 1_000 else 60_000)
             }
         }
         val wipe = wipe@{
-            val wiped = mesh ?: return@wipe
-            scope.launch(start = CoroutineStart.UNDISPATCHED) {
-                panicWipe(wiped, storage) {
-                    mesh = null
+            val wiped = core ?: return@wipe
+            processCore = null
+            relay?.stop()
+            wipeScope.launch(start = CoroutineStart.UNDISPATCHED) {
+                wiped.panicWipe(storage) {
+                    core = null
                     erasing = true
                     tab = Tab.Nearby
                     verifying = false
@@ -351,6 +237,9 @@ fun App(storage: Storage? = null, scanQr: ScanQr? = null, notifications: Notific
                     groupInfo = false
                     picking = null
                 }
+                // Like a fresh install: first launch, with a new Identity. Started here, not from a change
+                // of erasing, which can go back to false before any frame notices it.
+                core = startCore()
                 erasing = false
             }
             Unit
@@ -359,19 +248,47 @@ fun App(storage: Storage? = null, scanQr: ScanQr? = null, notifications: Notific
             ErasingScreen()
             return@MaterialTheme
         }
-        val running = mesh
+        // First launch, and again after Panic Wipe: until Start.
+        val firstRun = core
+        if (firstRun != null && me != null && state?.started == false) {
+            var grants by remember { mutableStateOf(permissions?.asked.orEmpty().associateWith { Grant.Pending }) }
+            // Checked again on every return to the app, as after fixing one in system settings.
+            LaunchedEffect(foreground) { if (foreground && permissions != null) grants = permissions.check() }
+            Box {
+                FirstLaunchScreen(
+                    nickname, grants,
+                    logo = { PanicLogo(holding, { holding = it }, wipe) },
+                    onNicknameChange = { new ->
+                        nickname = new
+                        firstRun.post { saveNickname(new) }
+                    },
+                    onAllow = { permission ->
+                        scope.launch {
+                            permissions?.request(permission)
+                            permissions?.check()?.let { grants = it }
+                        }
+                    },
+                    onFix = { permissions?.openSettings() },
+                    onStart = { firstRun.post { messaging.start() } },
+                )
+                if (holding) HoldHint(Modifier.align(Alignment.TopCenter).statusBarsPadding())
+            }
+            return@MaterialTheme
+        }
+        val running = core
         if (verifying && running != null && me != null) {
+            val verifyResult by running.verifyResult.collectAsState()
             val leave = {
                 verifying = false
-                running.verifyResult = null
+                running.post { clearVerifyResult() }
             }
             NavigationBackHandler(rememberNavigationEventState(NavigationEventInfo.None), onBackCompleted = leave)
             Box {
                 VerifyScreen(
-                    code, nickname, shortCode(me.identity.peerId.hex), scanning, running.verifyResult, scanQr,
+                    code, nickname, shortCode(me.identity.peerId.hex), scanning, verifyResult, scanQr,
                     onTab = { scanning = it },
-                    onScanned = running::scanned,
-                    onTryAgain = { running.verifyResult = null },
+                    onScanned = { text -> running.post { scanned(text) } },
+                    onTryAgain = { running.post { clearVerifyResult() } },
                     onBack = leave,
                     logo = { PanicLogo(holding, { holding = it }, wipe) },
                 )
@@ -382,12 +299,10 @@ fun App(storage: Storage? = null, scanQr: ScanQr? = null, notifications: Notific
         if (running != null && me != null && state != null && (picking != null || group != null)) {
             val mine = Fingerprint.of(me.identity.noisePublicKey)
             val openGroup = state.groups.find { it.id.toHex() == group }
-            fun view(g: Group) = GroupView(
-                g,
-                g.members.map { member -> running.messaging.person(member.fingerprint).let { if (it.nickname.isEmpty()) it.copy(nickname = member.nickname) else it } },
-                mine,
-                g.creator == mine,
-            )
+            val members = running.answer(state, openGroup) {
+                openGroup?.members?.map { member -> messaging.person(member.fingerprint).let { if (it.nickname.isEmpty()) it.copy(nickname = member.nickname) else it } }
+            }
+            fun view(g: Group) = GroupView(g, members.orEmpty(), mine, g.creator == mine)
             val back = {
                 when {
                     picking != null -> picking = null
@@ -408,9 +323,9 @@ fun App(storage: Storage? = null, scanQr: ScanQr? = null, notifications: Notific
                             onBack = back,
                         ) { name, picked ->
                             if (picking == Picking.New) {
-                                running.messaging.createGroup(name, picked)?.let { group = it.toHex() }
+                                scope.launch { running.ask { messaging.createGroup(name, picked) }?.let { group = it.toHex() } }
                             } else if (openGroup != null) {
-                                picked.forEach { running.messaging.addMember(openGroup.id, it) }
+                                running.post { picked.forEach { messaging.addMember(openGroup.id, it) } }
                             }
                             picking = null
                         }
@@ -418,9 +333,9 @@ fun App(storage: Storage? = null, scanQr: ScanQr? = null, notifications: Notific
                     openGroup != null && groupInfo -> GroupInfoScreen(
                         view(openGroup), back,
                         onAdd = { picking = Picking.Add },
-                        onRemove = { running.messaging.removeMember(openGroup.id, it) },
+                        onRemove = { member -> running.post { messaging.removeMember(openGroup.id, member) } },
                         onLeave = {
-                            running.messaging.leaveGroup(openGroup.id)
+                            running.post { messaging.leaveGroup(openGroup.id) }
                             groupInfo = false
                             group = null
                         },
@@ -431,17 +346,18 @@ fun App(storage: Storage? = null, scanQr: ScanQr? = null, notifications: Notific
                         state.autoDelete,
                         onBack = back,
                         onInfo = { groupInfo = true },
-                        onSeen = { running.messaging.groupSeen(openGroup.id) },
-                        onSend = { running.messaging.sendGroup(openGroup.id, it) },
+                        onSeen = { running.post { messaging.groupSeen(openGroup.id) } },
+                        onSend = { text -> running.post { messaging.sendGroup(openGroup.id, text) } },
                     )
                     invite != null -> GroupInviteScreen(
                         invite.name, invite.state.members.size,
-                        from = running.messaging.person(invite.from).nickname.ifEmpty { invite.state.members.find { it.fingerprint == invite.from }?.nickname.orEmpty() },
+                        from = running.answer(invite) { messaging.person(invite.from).nickname }.orEmpty()
+                            .ifEmpty { invite.state.members.find { it.fingerprint == invite.from }?.nickname.orEmpty() },
                         autoDelete = state.autoDelete,
                         onBack = back,
-                        onJoin = { running.messaging.joinGroup(invite.groupId) },
+                        onJoin = { running.post { messaging.joinGroup(invite.groupId) } },
                         onDecline = {
-                            running.messaging.declineGroup(invite.groupId)
+                            running.post { messaging.declineGroup(invite.groupId) }
                             group = null
                         },
                     )
@@ -452,21 +368,22 @@ fun App(storage: Storage? = null, scanQr: ScanQr? = null, notifications: Notific
             return@MaterialTheme
         }
         val open = thread?.let(::Fingerprint)
-        if (open != null && running != null && me != null && state != null) {
+        val person = running?.answer(state, open) { open?.let { messaging.person(it) to messaging.outboxFull(it) } }
+        if (open != null && running != null && me != null && state != null && person != null) {
             NavigationBackHandler(rememberNavigationEventState(NavigationEventInfo.None), onBackCompleted = { thread = null })
             Box(Modifier.fillMaxSize().navigationBarsPadding().imePadding()) {
                 ThreadScreen(
-                    running.messaging.person(open),
+                    person.first,
                     state.conversations[open]?.messages.orEmpty(),
-                    running.messaging.outboxFull(open),
+                    person.second,
                     blocked = open in state.blocked,
                     autoDelete = state.autoDelete,
                     onBack = { thread = null },
-                    onFavourite = { running.messaging.setFavourite(open, it) },
-                    onBlock = { running.messaging.setBlocked(open, it) },
+                    onFavourite = { favourite -> running.post { messaging.setFavourite(open, favourite) } },
+                    onBlock = { blocked -> running.post { messaging.setBlocked(open, blocked) } },
                     onVerify = { verifying = true },
-                    onShown = { running.messaging.markRead(open) },
-                    onSend = { running.messaging.sendDirect(open, it) },
+                    onShown = { running.post { messaging.markRead(open) } },
+                    onSend = { text -> running.post { messaging.sendDirect(open, text) } },
                 )
             }
             return@MaterialTheme
@@ -481,16 +398,16 @@ fun App(storage: Storage? = null, scanQr: ScanQr? = null, notifications: Notific
                         Tab.Nearby -> NearbyScreen(
                             state.visibleNearby, state.sharedNicknames, state.discoverable, state.keepOpenHint, state.nearbyNoticeSeen,
                             // Dismissed until the app restarts.
-                            onDismissKeepOpen = { running.messaging.keepOpenHint(false) },
-                            onNoticeSeen = running.messaging::nearbyNoticeSeen,
+                            onDismissKeepOpen = { running.post { messaging.keepOpenHint(false) } },
+                            onNoticeSeen = { running.post { messaging.nearbyNoticeSeen() } },
                             onAction = { sender, action ->
                                 when (action) {
                                     PostAction.MessagePrivately -> thread = sender.hex
-                                    PostAction.Favourite -> running.messaging.setFavourite(sender, true)
-                                    PostAction.Block -> running.messaging.setBlocked(sender, true)
+                                    PostAction.Favourite -> running.post { messaging.setFavourite(sender, true) }
+                                    PostAction.Block -> running.post { messaging.setBlocked(sender, true) }
                                 }
                             },
-                            onSend = { running.messaging.post(it) },
+                            onSend = { text -> running.post { messaging.post(text) } },
                         )
                         Tab.People -> PeopleScreen(
                             groupRows(state),
@@ -498,23 +415,41 @@ fun App(storage: Storage? = null, scanQr: ScanQr? = null, notifications: Notific
                             onOpenGroup = { group = it.id },
                             onNewGroup = { picking = Picking.New },
                             onOpen = { thread = it.fingerprint.hex },
-                        ) { person, favourite -> running.messaging.setFavourite(person.fingerprint, favourite) }
+                        ) { person, favourite -> running.post { messaging.setFavourite(person.fingerprint, favourite) } }
                         Tab.Settings -> SettingsScreen(
-                            nickname, state.autoDelete, running.messaging::setAutoDelete, onVerify = { verifying = true }, onPanicWipe = wipe,
+                            nickname, state.appearance, { chosen -> running.post { messaging.setAppearance(chosen) } },
+                            state.language, { chosen -> running.post { messaging.setLanguage(chosen) } }, state.autoDelete, { period -> running.post { messaging.setAutoDelete(period) } },
+                            // Android only: iOS has no background toggle.
+                            backgroundRelay = if (relay != null) state.backgroundRelay else null,
+                            onBackgroundRelay = { on -> running.post { messaging.setBackgroundRelay(on) } },
+                            onVerify = { verifying = true }, onPanicWipe = wipe,
                         ) { new ->
                             nickname = new
-                            val store = running.store ?: return@SettingsScreen
-                            scope.launch(Dispatchers.Default) { saveMe(store, Me(me.identity, new)) }
+                            running.post { saveNickname(new) }
                         }
                     }
                 }
                 if (holding) HoldHint(Modifier.align(Alignment.TopCenter))
             }
         }
-    }
+    } }
 }
 
 private enum class Picking { New, Add }
+
+/**
+ * Shows [content] in [language]'s strings (FR-12, #74): System follows the phone; English and Hindi
+ * replace it through the platform's locale, and [key] rebuilds the screens, so a switch needs no restart.
+ */
+@Composable
+private fun Localized(language: Language, content: @Composable () -> Unit) {
+    CompositionLocalProvider(appLanguage(language.code)) { key(language) { content() } }
+}
+
+/** What the core answers to [question], asked again whenever [keys] change; null until it has. */
+@Composable
+private fun <T> Core.answer(vararg keys: Any?, question: Core.() -> T): T? =
+    produceState<T?>(null, this, *keys) { value = ask(question) }.value
 
 /** People's Groups section: invites first, then Groups, with a dot for unread messages or an invite. */
 @Composable
@@ -662,23 +597,5 @@ private fun BottomBar(selected: Tab, onSelect: (Tab) -> Unit) {
                 label = { Text(stringResource(tab.label)) },
             )
         }
-    }
-}
-
-@Composable
-internal fun EmptyState(title: StringResource, body: StringResource, modifier: Modifier = Modifier) {
-    Column(
-        modifier.fillMaxSize().padding(32.dp),
-        verticalArrangement = Arrangement.Center,
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        Text(stringResource(title), style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center)
-        Spacer(Modifier.size(8.dp))
-        Text(
-            stringResource(body),
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            textAlign = TextAlign.Center,
-        )
     }
 }

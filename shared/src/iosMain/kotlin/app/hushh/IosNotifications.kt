@@ -1,19 +1,16 @@
 package app.hushh
 
-import platform.UserNotifications.UNAuthorizationOptionAlert
-import platform.UserNotifications.UNAuthorizationOptionSound
 import platform.UserNotifications.UNMutableNotificationContent
 import platform.UserNotifications.UNNotificationRequest
 import platform.UserNotifications.UNNotificationSound
 import platform.UserNotifications.UNUserNotificationCenter
 
-/** The notification adapter for iOS: one notification, replaced each time by using the same identifier. */
+/**
+ * The notification adapter for iOS: one notification, replaced each time by using the same identifier.
+ * First launch asks for permission (IosPermissions).
+ */
 class IosNotifications : Notifications {
     private val center = UNUserNotificationCenter.currentNotificationCenter()
-
-    init {
-        center.requestAuthorizationWithOptions(UNAuthorizationOptionAlert or UNAuthorizationOptionSound) { _, _ -> }
-    }
 
     override fun show(text: String) {
         val content = UNMutableNotificationContent().apply {

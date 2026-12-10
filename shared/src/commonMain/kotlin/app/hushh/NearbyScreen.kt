@@ -87,8 +87,21 @@ fun NearbyScreen(
 ) {
     if (noticeSeen == false) PublicNotice(onNoticeSeen)
     Column {
-        if (!discoverable) UndiscoverableBanner()
-        if (keepOpenHint) KeepOpenBanner(onDismissKeepOpen)
+        val banner = Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp)
+        if (!discoverable) {
+            var why by rememberSaveable { mutableStateOf(false) }
+            val text = stringResource(Res.string.nearby_undiscoverable)
+            Banner(
+                BannerKind.Warning,
+                if (why) text + "\n\n" + stringResource(Res.string.nearby_undiscoverable_reason) else text,
+                banner,
+                action = if (why) null else stringResource(Res.string.nearby_undiscoverable_why),
+            ) { why = true }
+        }
+        // iPhone only: iOS relays less with the app in the background.
+        if (keepOpenHint) {
+            Banner(BannerKind.Info, stringResource(Res.string.nearby_keep_open), banner, stringResource(Res.string.nearby_keep_open_dismiss), onDismissKeepOpen)
+        }
         if (messages.isEmpty()) {
             EmptyState(Res.string.nearby_searching_title, Res.string.nearby_searching_body, Modifier.weight(1f))
         } else {
@@ -100,86 +113,20 @@ fun NearbyScreen(
                 contentPadding = PaddingValues(16.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                items(messages) { MessageBubble(it, it.nickname in sharedNicknames, onAction) }
+                items(messages) { PostBubble(it, it.nickname in sharedNicknames, onAction) }
             }
         }
         Composer(onSend)
     }
 }
 
-/** iPhone only: iOS relays less with the app in the background. */
-@Composable
-private fun KeepOpenBanner(onDismiss: () -> Unit) {
-    Surface(
-        Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 12.dp),
-        shape = RoundedCornerShape(12.dp),
-        color = MaterialTheme.colorScheme.secondaryContainer,
-    ) {
-        Row(Modifier.padding(12.dp)) {
-            Icon(Icons.Outlined.Info, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
-            Spacer(Modifier.size(10.dp))
-            Column {
-                Text(stringResource(Res.string.nearby_keep_open), style = MaterialTheme.typography.bodyMedium)
-                Text(
-                    stringResource(Res.string.nearby_keep_open_dismiss),
-                    Modifier.padding(top = 6.dp).clickable(onClick = onDismiss),
-                    style = MaterialTheme.typography.labelLarge,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.primary,
-                )
-            }
-        }
-    }
-}
-
-/** Shown when this phone can't advertise: others can't find it, but it still connects out. */
-@Composable
-private fun UndiscoverableBanner() {
-    val dark = isSystemInDarkTheme()
-    val accent = if (dark) Color(0xFFF2B33D) else Color(0xFF8A5A00)
-    var why by rememberSaveable { mutableStateOf(false) }
-    Surface(
-        Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 12.dp),
-        shape = RoundedCornerShape(12.dp),
-        color = if (dark) Color(0xFF3D3218) else Color(0xFFFFF1CC),
-    ) {
-        Row(Modifier.padding(12.dp)) {
-            Icon(Icons.Outlined.Warning, contentDescription = null, tint = accent, modifier = Modifier.size(20.dp))
-            Spacer(Modifier.size(10.dp))
-            Column {
-                Text(stringResource(Res.string.nearby_undiscoverable), style = MaterialTheme.typography.bodyMedium)
-                if (why) {
-                    Text(
-                        stringResource(Res.string.nearby_undiscoverable_reason),
-                        Modifier.padding(top = 6.dp),
-                        style = MaterialTheme.typography.bodySmall,
-                    )
-                } else {
-                    Text(
-                        stringResource(Res.string.nearby_undiscoverable_why),
-                        Modifier.padding(top = 6.dp).clickable { why = true },
-                        style = MaterialTheme.typography.labelLarge,
-                        fontWeight = FontWeight.Bold,
-                        color = accent,
-                    )
-                }
-            }
-        }
-    }
-}
-
 /** Shown once: Nearby is public. "Got it" stores that it was seen. */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun PublicNotice(onGotIt: () -> Unit) {
-    ModalBottomSheet(onDismissRequest = {}) {
-        Column(Modifier.fillMaxWidth().padding(start = 24.dp, end = 24.dp, bottom = 32.dp)) {
-            Text(stringResource(Res.string.nearby_notice), style = MaterialTheme.typography.bodyLarge)
-            Spacer(Modifier.size(20.dp))
-            Button(onClick = onGotIt, modifier = Modifier.fillMaxWidth().height(52.dp)) {
-                Text(stringResource(Res.string.nearby_notice_got_it))
-            }
-        }
+    Sheet(onDismiss = {}) {
+        Text(stringResource(Res.string.nearby_notice), style = MaterialTheme.typography.bodyLarge)
+        Spacer(Modifier.size(20.dp))
+        PrimaryButton(stringResource(Res.string.nearby_notice_got_it), onGotIt)
     }
 }
 
@@ -188,7 +135,7 @@ enum class PostAction { MessagePrivately, Favourite, Block }
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun MessageBubble(message: NearbyPost, showTag: Boolean, onAction: (Fingerprint, PostAction) -> Unit) {
+private fun PostBubble(message: NearbyPost, showTag: Boolean, onAction: (Fingerprint, PostAction) -> Unit) {
     var menu by remember { mutableStateOf(false) }
     val sender = message.fingerprint
     Box(Modifier.fillMaxWidth(), contentAlignment = if (message.isMine) Alignment.CenterEnd else Alignment.CenterStart) {
@@ -209,40 +156,14 @@ private fun MessageBubble(message: NearbyPost, showTag: Boolean, onAction: (Fing
                 }
             }
         }
-        Surface(
-            Modifier.widthIn(max = 280.dp).then(
-                if (sender != null) Modifier.combinedClickable(onClick = {}, onLongClick = { menu = true }) else Modifier,
-            ),
-            shape = RoundedCornerShape(16.dp),
-            color = if (message.isMine) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh,
-        ) {
-            Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
-                if (!message.isMine) {
-                    Row {
-                        Text(
-                            message.nickname,
-                            style = MaterialTheme.typography.labelLarge,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.primary,
-                        )
-                        if (showTag) {
-                            Text(
-                                " " + message.tag,
-                                style = MaterialTheme.typography.labelLarge,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                    }
-                }
-                Text(message.text, style = MaterialTheme.typography.bodyLarge)
-                Text(
-                    timeOf(message.timestamp),
-                    Modifier.align(Alignment.End),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-        }
+        MessageBubble(
+            message.isMine,
+            message.text,
+            timeOf(message.timestamp),
+            if (sender != null) Modifier.combinedClickable(onClick = {}, onLongClick = { menu = true }) else Modifier,
+            nickname = message.nickname,
+            tag = if (showTag) message.tag else null,
+        )
     }
 }
 
@@ -282,7 +203,7 @@ internal fun Composer(onSend: (String) -> Unit, hint: String = stringResource(Re
 /** The counter shows once this few bytes are left. */
 private const val BYTES_LEFT_SHOWN = 40
 
-internal val WarningText @Composable get() = if (isSystemInDarkTheme()) Color(0xFFF2B33D) else Color(0xFF8A5A00)
+internal val WarningText @Composable get() = if (isDark()) Color(0xFFF2B33D) else Color(0xFF8A5A00)
 
 internal fun timeOf(epochMillis: Long): String {
     val time = Instant.fromEpochMilliseconds(epochMillis).toLocalDateTime(TimeZone.currentSystemDefault())

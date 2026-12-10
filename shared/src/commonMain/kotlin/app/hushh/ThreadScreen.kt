@@ -101,9 +101,22 @@ fun ThreadScreen(
             contentPadding = androidx.compose.foundation.layout.PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            if (!person.verified) item { WarningBanner(stringResource(Res.string.thread_unverified_banner), stringResource(Res.string.thread_verify), onVerify) }
+            if (!person.verified) item { Banner(BannerKind.Warning, stringResource(Res.string.thread_unverified_banner), action = stringResource(Res.string.thread_verify), onAction = onVerify) }
             item { LockNote(autoDelete) }
-            items(messages, key = { it.id }) { Bubble(it, person.nickname) }
+            items(messages, key = { it.id }) {
+                MessageBubble(
+                    it.outgoing,
+                    it.text,
+                    timeOf(it.sentAt),
+                    nickname = person.nickname,
+                    status = if (it.outgoing) it.status else null,
+                    note = when {
+                        it.outgoing && it.status == Status.Pending -> stringResource(Res.string.thread_will_send)
+                        it.status == Status.NotSent -> stringResource(Res.string.thread_not_sent)
+                        else -> null
+                    },
+                )
+            }
         }
         if (blocked) {
             Text(
@@ -131,18 +144,14 @@ private fun Header(person: Person, blocked: Boolean, onBack: () -> Unit, onFavou
         IconButton(onClick = onBack) {
             Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(Res.string.thread_back))
         }
-        Surface(Modifier.size(40.dp), shape = CircleShape, color = MaterialTheme.colorScheme.surfaceContainerHigh) {
-            Box(contentAlignment = Alignment.Center) {
-                Text(person.nickname.take(1).uppercase(), style = MaterialTheme.typography.titleMedium)
-            }
-        }
+        Avatar(person.nickname, size = 40)
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(person.nickname, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                 if (person.verified) {
                     Spacer(Modifier.width(6.dp))
-                    Shield(16.dp, MaterialTheme.colorScheme.primary)
+                    VerifiedBadge()
                 }
             }
             val trust = stringResource(if (person.verified) Res.string.thread_verified else Res.string.thread_unverified)
@@ -153,14 +162,7 @@ private fun Header(person: Person, blocked: Boolean, onBack: () -> Unit, onFavou
                 color = if (person.verified) MaterialTheme.colorScheme.primary else WarningText,
             )
         }
-        val label = stringResource(if (person.favourite) Res.string.people_unfavourite else Res.string.people_favourite)
-        IconButton(onClick = { onFavourite(!person.favourite) }, Modifier.semantics { contentDescription = label }) {
-            Text(
-                if (person.favourite) "★" else "☆",
-                style = MaterialTheme.typography.titleLarge,
-                color = if (person.favourite) WarningText else MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
+        FavouriteStar(person.favourite, onFavourite)
         Box {
             var menu by remember { mutableStateOf(false) }
             IconButton(onClick = { menu = true }) {
@@ -180,18 +182,6 @@ private fun Header(person: Person, blocked: Boolean, onBack: () -> Unit, onFavou
 }
 
 @Composable
-internal fun WarningBanner(text: String, action: String, onAction: () -> Unit) {
-    Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(12.dp), color = WarningText.copy(alpha = 0.18f)) {
-        Column(Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp)) {
-            Text("⚠  $text", style = MaterialTheme.typography.bodyMedium)
-            TextButton(onClick = onAction) {
-                Text(action, color = WarningText, fontWeight = FontWeight.SemiBold)
-            }
-        }
-    }
-}
-
-@Composable
 internal fun LockNote(autoDelete: AutoDelete) {
     Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(8.dp), color = MaterialTheme.colorScheme.surfaceContainer) {
         Text(
@@ -203,43 +193,3 @@ internal fun LockNote(autoDelete: AutoDelete) {
     }
 }
 
-@Composable
-private fun Bubble(message: DirectMessage, nickname: String) {
-    Box(Modifier.fillMaxWidth(), contentAlignment = if (message.outgoing) Alignment.CenterEnd else Alignment.CenterStart) {
-        Surface(
-            Modifier.widthIn(max = 280.dp),
-            shape = RoundedCornerShape(16.dp),
-            color = if (message.outgoing) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh,
-        ) {
-            Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
-                if (!message.outgoing) {
-                    Text(nickname, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
-                }
-                Text(message.text, style = MaterialTheme.typography.bodyLarge)
-                Row(Modifier.align(Alignment.End), verticalAlignment = Alignment.CenterVertically) {
-                    val muted = MaterialTheme.colorScheme.onSurfaceVariant
-                    if (message.outgoing && message.status == Status.Pending) {
-                        Text(stringResource(Res.string.thread_will_send) + "  ", style = MaterialTheme.typography.labelSmall, color = muted)
-                    }
-                    if (message.status == Status.NotSent) {
-                        Text(stringResource(Res.string.thread_not_sent) + "  ", style = MaterialTheme.typography.labelSmall, color = Danger)
-                    }
-                    Text(timeOf(message.sentAt), style = MaterialTheme.typography.labelSmall, color = muted)
-                    if (message.outgoing) StatusMark(message.status, muted)
-                }
-            }
-        }
-    }
-}
-
-/** Pending 🕓, delivered ✓, read ✓✓ in the accent colour. */
-@Composable
-private fun StatusMark(status: Status, muted: Color) {
-    val (mark, color) = when (status) {
-        Status.Pending -> "🕓" to muted
-        Status.Delivered -> "✓" to muted
-        Status.Read -> "✓✓" to MaterialTheme.colorScheme.primary
-        Status.NotSent -> "!" to Danger
-    }
-    Text(" $mark", style = MaterialTheme.typography.labelSmall, color = color)
-}

@@ -54,6 +54,13 @@ class IdentityCore(
     /** The Identities Messaging keeps (a Favourite, blocked, a Group member, or with stored messages): only these are stored. */
     private val kept = mutableSetOf<Fingerprint>()
 
+    /** A new Nickname, sent in the next announce. Saving it is the caller's. */
+    fun rename(nickname: String) {
+        val me = me ?: return
+        this.me = Me(me.identity, nickname)
+        self = LocalPeer(nickname, me.identity.noisePublicKey, me.identity.signingPublicKey)
+    }
+
     /** Unlocks with this phone's saved Identity, and loads the kept Known Identities from [store]. */
     fun unlock(me: Me, store: SealedStore? = null) {
         this.me = me

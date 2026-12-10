@@ -56,6 +56,7 @@ import app.hushh.messaging.AutoDelete
 import app.hushh.messaging.GroupMessage
 import app.hushh.messaging.Messaging
 import app.hushh.messaging.Person
+import app.hushh.messaging.Status
 import hushh.shared.generated.resources.Res
 import hushh.shared.generated.resources.group_add
 import hushh.shared.generated.resources.group_add_people
@@ -123,40 +124,15 @@ fun GroupThreadScreen(view: GroupView, messages: List<GroupMessage>, autoDelete:
         }
         LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = list, contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             if (others.any { !it.verified }) {
-                item { WarningBanner(stringResource(Res.string.group_not_all_verified), stringResource(Res.string.group_see_who), onInfo) }
+                item { Banner(BannerKind.Warning, stringResource(Res.string.group_not_all_verified), action = stringResource(Res.string.group_see_who), onAction = onInfo) }
             }
             item { LockNote(autoDelete) }
-            items(messages, key = { it.id }) { GroupBubble(it) }
-        }
-        Composer(onSend, hint = stringResource(Res.string.thread_composer_hint, view.group.name))
-    }
-}
-
-@Composable
-private fun GroupBubble(message: GroupMessage) {
-    val mine = message.from == null
-    Box(Modifier.fillMaxWidth(), contentAlignment = if (mine) Alignment.CenterEnd else Alignment.CenterStart) {
-        Surface(
-            Modifier.widthIn(max = 280.dp),
-            shape = RoundedCornerShape(16.dp),
-            color = if (mine) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh,
-        ) {
-            Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
-                if (!mine) {
-                    Row {
-                        Text(message.nickname, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
-                        Text(" " + message.tag, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                }
-                Text(message.text, style = MaterialTheme.typography.bodyLarge)
-                Text(
-                    timeOf(message.sentAt) + if (mine) " ✓" else "",
-                    Modifier.align(Alignment.End),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+            items(messages, key = { it.id }) {
+                val mine = it.from == null
+                MessageBubble(mine, it.text, timeOf(it.sentAt), nickname = it.nickname, tag = it.tag, status = if (mine) Status.Delivered else null)
             }
         }
+        Composer(onSend, hint = stringResource(Res.string.thread_composer_hint, view.group.name))
     }
 }
 
@@ -171,8 +147,8 @@ fun GroupInviteScreen(name: String, members: Int, from: String, autoDelete: Auto
             Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text(stringResource(Res.string.group_invite_title, from, name), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                 Text(stringResource(Res.string.group_invite_body, from), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Button(onClick = onJoin, modifier = Modifier.fillMaxWidth().height(52.dp)) { Text(stringResource(Res.string.group_join)) }
-                OutlinedButton(onClick = onDecline, modifier = Modifier.fillMaxWidth().height(52.dp)) { Text(stringResource(Res.string.group_decline)) }
+                PrimaryButton(stringResource(Res.string.group_join), onJoin)
+                SecondaryButton(stringResource(Res.string.group_decline), onDecline)
             }
         }
     }
@@ -215,40 +191,18 @@ fun GroupInfoScreen(view: GroupView, onBack: () -> Unit, onAdd: () -> Unit, onRe
                 )
             }
         }
-        Button(
-            onClick = onLeave,
-            modifier = Modifier.fillMaxWidth().padding(16.dp).height(52.dp),
-            colors = ButtonDefaults.buttonColors(containerColor = Danger.copy(alpha = 0.2f), contentColor = Danger),
-        ) { Text(stringResource(Res.string.group_leave)) }
+        DangerButton(stringResource(Res.string.group_leave), onLeave, Modifier.padding(16.dp))
     }
 }
 
 @Composable
 private fun MemberRow(person: Person, me: Boolean, made: Boolean, trailing: @Composable () -> Unit) {
-    Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp, top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-        Row(Modifier.weight(1f).alpha(if (person.reachable || me) 1f else 0.5f), verticalAlignment = Alignment.CenterVertically) {
-            Surface(Modifier.size(44.dp), shape = CircleShape, color = MaterialTheme.colorScheme.surfaceContainerHigh) {
-                Box(contentAlignment = Alignment.Center) { Text(person.nickname.take(1).uppercase(), style = MaterialTheme.typography.titleMedium) }
-            }
-            Spacer(Modifier.width(14.dp))
-            Column {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(person.nickname, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                    if (person.verified) {
-                        Spacer(Modifier.width(6.dp))
-                        Shield(16.dp, MaterialTheme.colorScheme.primary)
-                    }
-                }
-                val status = when {
-                    me -> stringResource(Res.string.group_you) + if (made) " · " + stringResource(Res.string.group_made) else ""
-                    person.reachable -> stringResource(Res.string.people_status_nearby)
-                    else -> stringResource(Res.string.people_status_away)
-                }
-                Text(status, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-        }
-        trailing()
+    val status = when {
+        me -> stringResource(Res.string.group_you) + if (made) " · " + stringResource(Res.string.group_made) else ""
+        person.reachable -> stringResource(Res.string.people_status_nearby)
+        else -> stringResource(Res.string.people_status_away)
     }
+    PersonRow(person, status, dim = !person.reachable && !me, trailing = trailing)
 }
 
 /**
@@ -288,8 +242,6 @@ fun PickPeopleScreen(people: List<Person>, alreadyIn: Int, newGroup: Boolean, on
             }
         }
         val ready = if (newGroup) name.isNotBlank() && picked.size >= 2 else picked.isNotEmpty()
-        Button(onClick = { onDone(name.trim(), picked.toList()) }, enabled = ready, modifier = Modifier.fillMaxWidth().padding(16.dp).height(52.dp)) {
-            Text(stringResource(if (newGroup) Res.string.group_create else Res.string.group_add))
-        }
+        PrimaryButton(stringResource(if (newGroup) Res.string.group_create else Res.string.group_add), { onDone(name.trim(), picked.toList()) }, Modifier.padding(16.dp), enabled = ready)
     }
 }

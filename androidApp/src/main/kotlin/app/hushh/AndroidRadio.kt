@@ -45,8 +45,8 @@ import java.util.UUID
  * feeds the core what happens there. Central always; peripheral (GATT server and advertising) where
  * the phone can advertise, else it only connects out and Nearby shows "can't be discovered".
  *
- * Every call into the core happens on the main thread, where the core already runs (#70 moves it to
- * its own thread). Bluetooth callbacks arrive on binder threads and are posted there.
+ * Every call into the core happens on the core thread, where the adapter is started (#70).
+ * Bluetooth callbacks arrive on binder threads and are posted there.
  *
  * Link IDs: an outgoing Link has the device's address, an incoming one `in:` and the address.
  *
@@ -55,7 +55,8 @@ import java.util.UUID
  */
 @SuppressLint("MissingPermission") // every Bluetooth call happens only while hasPermissions() holds
 class AndroidRadio(private val context: Context, private val core: MeshCore, private val messaging: Messaging) : Radio {
-    private val main = Handler(Looper.getMainLooper())
+    /** The core thread, which starts the adapter. */
+    private val thread = Handler(Looper.myLooper()!!)
     private val bluetooth = context.getSystemService(BluetoothManager::class.java)
     private val power = context.getSystemService(PowerManager::class.java)
 
@@ -100,17 +101,17 @@ class AndroidRadio(private val context: Context, private val core: MeshCore, pri
     /** Checks the radio once a second from now on: on, allowed, and how to scan. */
     fun begin() {
         ContextCompat.registerReceiver(
-            context, receiver, IntentFilter(BluetoothAdapter.ACTION_STATE_CHANGED), ContextCompat.RECEIVER_NOT_EXPORTED,
+            context, receiver, IntentFilter(BluetoothAdapter.ACTION_STATE_CHANGED), null, thread, ContextCompat.RECEIVER_NOT_EXPORTED,
         )
-        main.post(object : Runnable {
+        thread.post(object : Runnable {
             override fun run() {
                 check()
-                main.postDelayed(this, CHECK_EVERY)
+                thread.postDelayed(this, CHECK_EVERY)
             }
         })
     }
 
-    /** Called by the core, on the main thread. Anything that calls the core back is posted, never reentrant. */
+    /** Called by the core, on the core thread. Anything that calls the core back is posted, never reentrant. */
     override fun handle(command: RadioCommand) {
         if (closed) return
         when (command) {
@@ -124,7 +125,7 @@ class AndroidRadio(private val context: Context, private val core: MeshCore, pri
     override fun close() {
         closed = true
         context.unregisterReceiver(receiver)
-        main.removeCallbacksAndMessages(null)
+        thread.removeCallbacksAndMessages(null)
         stop()
     }
 
@@ -204,24 +205,24 @@ class AndroidRadio(private val context: Context, private val core: MeshCore, pri
 
     private val advertiseCallback = object : AdvertiseCallback() {
         override fun onStartSuccess(settingsInEffect: AdvertiseSettings) {
-            main.post { messaging.discoverable(true) }
+            thread.post { messaging.discoverable(true) }
         }
 
         override fun onStartFailure(errorCode: Int) {
             // Already advertising is fine; anything else means other phones can't find this one.
-            if (errorCode != ADVERTISE_FAILED_ALREADY_STARTED) main.post { messaging.discoverable(false) }
+            if (errorCode != ADVERTISE_FAILED_ALREADY_STARTED) thread.post { messaging.discoverable(false) }
         }
     }
 
     private val serverCallback = object : BluetoothGattServerCallback() {
         override fun onServiceAdded(status: Int, service: BluetoothGattService) {
-            main.post { if (status == BluetoothGatt.GATT_SUCCESS) advertise() else messaging.discoverable(false) }
+            thread.post { if (status == BluetoothGatt.GATT_SUCCESS) advertise() else messaging.discoverable(false) }
         }
 
         // Android reports every LE connection here, ours as central too, so a central only becomes
         // a Link once it subscribes or writes.
         override fun onConnectionStateChange(device: BluetoothDevice, status: Int, newState: Int) {
-            main.post {
+            thread.post {
                 val id = INCOMING + device.address
                 if (newState == BluetoothProfile.STATE_CONNECTED) {
                     incoming.getOrPut(id) { Incoming(device) }
@@ -232,7 +233,7 @@ class AndroidRadio(private val context: Context, private val core: MeshCore, pri
         }
 
         override fun onMtuChanged(device: BluetoothDevice, mtu: Int) {
-            main.post {
+            thread.post {
                 val id = INCOMING + device.address
                 val link = incoming[id] ?: return@post
                 link.writeSize = writeSizeOf(mtu)
@@ -246,7 +247,7 @@ class AndroidRadio(private val context: Context, private val core: MeshCore, pri
         ) {
             if (responseNeeded) server?.sendResponse(device, requestId, BluetoothGatt.GATT_SUCCESS, 0, null)
             val subscribed = value?.contentEquals(BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE) == true
-            main.post { if (subscribed) report(device) }
+            thread.post { if (subscribed) report(device) }
         }
 
         override fun onCharacteristicWriteRequest(
@@ -255,7 +256,7 @@ class AndroidRadio(private val context: Context, private val core: MeshCore, pri
         ) {
             if (responseNeeded) server?.sendResponse(device, requestId, BluetoothGatt.GATT_SUCCESS, offset, value)
             val bytes = value ?: return
-            main.post {
+            thread.post {
                 val link = report(device) ?: return@post
                 if (link.dropped) return@post
                 if (!preparedWrite) {
@@ -268,7 +269,7 @@ class AndroidRadio(private val context: Context, private val core: MeshCore, pri
 
         override fun onExecuteWrite(device: BluetoothDevice, requestId: Int, execute: Boolean) {
             server?.sendResponse(device, requestId, BluetoothGatt.GATT_SUCCESS, 0, null)
-            main.post {
+            thread.post {
                 val link = incoming[INCOMING + device.address] ?: return@post
                 val bytes = link.prepared
                 link.prepared = ByteArray(0)
@@ -281,7 +282,7 @@ class AndroidRadio(private val context: Context, private val core: MeshCore, pri
         }
 
         override fun onNotificationSent(device: BluetoothDevice, status: Int) {
-            main.post { core.writeDone(INCOMING + device.address) }
+            thread.post { core.writeDone(INCOMING + device.address) }
         }
     }
 
@@ -332,12 +333,12 @@ class AndroidRadio(private val context: Context, private val core: MeshCore, pri
 
     private val scanCallback = object : ScanCallback() {
         override fun onScanResult(callbackType: Int, result: ScanResult) {
-            if (result.isConnectable) main.post { core.deviceFound(result.device.address, result.rssi) }
+            if (result.isConnectable) thread.post { core.deviceFound(result.device.address, result.rssi) }
         }
 
         // For example after 5 starts in 30 s: the next check tries again.
         override fun onScanFailed(errorCode: Int) {
-            main.post { scanning = false }
+            thread.post { scanning = false }
         }
     }
 
@@ -363,12 +364,12 @@ class AndroidRadio(private val context: Context, private val core: MeshCore, pri
             link.gatt.close()
         }
         // Closed by us, so Android won't always call back: tell the core ourselves.
-        main.post { core.linkDisconnected(linkId) }
+        thread.post { core.linkDisconnected(linkId) }
     }
 
     private val gattCallback = object : BluetoothGattCallback() {
         override fun onConnectionStateChange(gatt: BluetoothGatt, status: Int, newState: Int) {
-            main.post {
+            thread.post {
                 val address = gatt.device.address
                 if (outgoing[address]?.gatt !== gatt) return@post
                 if (newState == BluetoothProfile.STATE_CONNECTED) {
@@ -382,7 +383,7 @@ class AndroidRadio(private val context: Context, private val core: MeshCore, pri
         }
 
         override fun onMtuChanged(gatt: BluetoothGatt, mtu: Int, status: Int) {
-            main.post {
+            thread.post {
                 val link = outgoing[gatt.device.address]?.takeIf { it.gatt === gatt } ?: return@post
                 if (status == BluetoothGatt.GATT_SUCCESS) link.writeSize = writeSizeOf(mtu)
                 gatt.discoverServices()
@@ -390,7 +391,7 @@ class AndroidRadio(private val context: Context, private val core: MeshCore, pri
         }
 
         override fun onServicesDiscovered(gatt: BluetoothGatt, status: Int) {
-            main.post {
+            thread.post {
                 val link = outgoing[gatt.device.address]?.takeIf { it.gatt === gatt } ?: return@post
                 val characteristic = gatt.getService(SERVICE_UUID)?.getCharacteristic(CHARACTERISTIC_UUID)
                 if (characteristic == null) return@post disconnect(gatt.device.address)
@@ -402,7 +403,7 @@ class AndroidRadio(private val context: Context, private val core: MeshCore, pri
         }
 
         override fun onDescriptorWrite(gatt: BluetoothGatt, descriptor: BluetoothGattDescriptor, status: Int) {
-            main.post {
+            thread.post {
                 val link = outgoing[gatt.device.address]?.takeIf { it.gatt === gatt } ?: return@post
                 if (status != BluetoothGatt.GATT_SUCCESS) return@post disconnect(gatt.device.address)
                 core.linkConnected(gatt.device.address, link.writeSize)
@@ -410,18 +411,18 @@ class AndroidRadio(private val context: Context, private val core: MeshCore, pri
         }
 
         override fun onCharacteristicChanged(gatt: BluetoothGatt, characteristic: BluetoothGattCharacteristic, value: ByteArray) {
-            main.post { core.bytesReceived(gatt.device.address, value) }
+            thread.post { core.bytesReceived(gatt.device.address, value) }
         }
 
         @Deprecated("Android 12 and below")
         override fun onCharacteristicChanged(gatt: BluetoothGatt, characteristic: BluetoothGattCharacteristic) {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) return
             @Suppress("DEPRECATION") val value = characteristic.value?.copyOf() ?: return
-            main.post { core.bytesReceived(gatt.device.address, value) }
+            thread.post { core.bytesReceived(gatt.device.address, value) }
         }
 
         override fun onCharacteristicWrite(gatt: BluetoothGatt, characteristic: BluetoothGattCharacteristic, status: Int) {
-            main.post { if (outgoing[gatt.device.address]?.gatt === gatt) core.writeDone(gatt.device.address) }
+            thread.post { if (outgoing[gatt.device.address]?.gatt === gatt) core.writeDone(gatt.device.address) }
         }
     }
 
@@ -429,7 +430,7 @@ class AndroidRadio(private val context: Context, private val core: MeshCore, pri
 
     private fun write(linkId: String, bytes: ByteArray) {
         // A write the stack refuses is dropped; the Mesh never retries per hop (ADR-0005).
-        if (!send(linkId, bytes)) main.post { core.writeDone(linkId) }
+        if (!send(linkId, bytes)) thread.post { core.writeDone(linkId) }
     }
 
     private fun send(linkId: String, bytes: ByteArray): Boolean {

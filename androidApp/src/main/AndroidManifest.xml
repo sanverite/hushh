@@ -13,6 +13,11 @@
     <uses-feature android:name="android.hardware.camera" android:required="false" />
     <!-- The one "New message" notification. -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- First launch's "Run in background": the battery optimisation exemption, so relaying goes on with the screen off (FR-13). -->
+    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
+    <!-- Background relaying (FR-13): a foreground service that keeps Bluetooth Links up. -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE" />
 
     <!-- Nothing hushh stores may leave the phone in a backup (ADR-0006). -->
     <application
@@ -29,5 +34,9 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+        <service
+            android:name=".RelayService"
+            android:exported="false"
+            android:foregroundServiceType="connectedDevice" />
     </application>
 </manifest>
