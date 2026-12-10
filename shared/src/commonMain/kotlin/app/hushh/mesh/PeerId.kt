@@ -11,7 +11,9 @@ data class PeerId(val hex: String) {
     companion object {
         /** First 8 bytes of SHA-256 of a Noise static public key. */
         @OptIn(ExperimentalUnsignedTypes::class)
-        fun of(noisePublicKey: ByteArray) = PeerId(Hash.sha256(noisePublicKey.asUByteArray()).asByteArray().copyOf(Packet.ID_SIZE))
+        fun of(noisePublicKey: ByteArray) = PeerId(Hash.sha256(noisePublicKey.asUByteArray()).asByteArray().copyOf(SIZE))
+
+        const val SIZE = Packet.ID_SIZE
     }
 }
 

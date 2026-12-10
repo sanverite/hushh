@@ -3,6 +3,7 @@ package app.hushh.mesh
 import app.hushh.identity.Identity
 import app.hushh.identity.IdentityCore
 import app.hushh.identity.Me
+import app.hushh.store.SealedStore
 import com.ionspin.kotlin.crypto.LibsodiumInitializer
 import kotlinx.coroutines.test.runTest
 
@@ -22,9 +23,15 @@ fun goldenIdentity() = Identity.fromSeeds(
 
 /**
  * A real Mesh core and Identity module, the Nearby feed built from the core's events, and everything
- * it emitted. A [locked] phone's keystore can't be read yet, until [unlock].
+ * it emitted. A [locked] phone's keystore can't be read yet, until [unlock]. With a [store], Identity
+ * keeps what it stores there, as on a phone.
  */
-class TestPhone(val nickname: String, val identity: Identity = Identity.generate(), locked: Boolean = false) {
+class TestPhone(
+    val nickname: String,
+    val identity: Identity = Identity.generate(),
+    locked: Boolean = false,
+    private val store: SealedStore? = null,
+) {
     val self = LocalPeer(nickname, identity.noisePublicKey, identity.signingPublicKey)
     val identityCore = IdentityCore()
     val feed = NearbyFeed()
@@ -46,7 +53,12 @@ class TestPhone(val nickname: String, val identity: Identity = Identity.generate
             radio(it)
             if (it is RadioCommand.Write && writesDone) core.writeDone(it.linkId)
         },
-        events = { events += it; feed.onEvent(it) },
+        events = {
+            events += it
+            identityCore.onMeshEvent(it)
+            feed.onEvent(it)
+        },
+        pinnedSigningKey = identityCore::pinnedSigningKey,
     )
 
     init {
@@ -54,7 +66,7 @@ class TestPhone(val nickname: String, val identity: Identity = Identity.generate
     }
 
     /** The keystore can be read now: the saved Identity reaches the Identity module. */
-    fun unlock() = identityCore.unlock(Me(identity, nickname))
+    fun unlock() = identityCore.unlock(Me(identity, nickname), store)
 
     val state get() = feed.state.value
 
@@ -81,8 +93,9 @@ val RadioCommand.bytes: ByteArray
     get() = (this as RadioCommand.Write).bytes
 
 /** Phones wired along [edges]; phone i reaches phone j on its Link "i-j", so no two phones share a Link ID. */
-class TestMesh(size: Int, edges: List<Pair<Int, Int>>, locked: Set<Int> = emptySet()) {
-    val phones = List(size) { TestPhone("phone-$it", locked = it in locked) }
+class TestMesh(val phones: List<TestPhone>, edges: List<Pair<Int, Int>>) {
+    constructor(size: Int, edges: List<Pair<Int, Int>>, locked: Set<Int> = emptySet()) :
+        this(List(size) { TestPhone("phone-$it", locked = it in locked) }, edges)
 
     init {
         phones.forEachIndexed { i, phone ->

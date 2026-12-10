@@ -28,6 +28,7 @@ class NearbyFeed {
             is MeshEvent.PeerCount -> _state.update { it.copy(peerCount = event.count) }
             is MeshEvent.Radio -> _state.update { it.copy(radioOn = event.on) }
             is MeshEvent.PacketReceived -> receive(event.packet)
+            is MeshEvent.PeerAnnounced -> {}
         }
     }
 

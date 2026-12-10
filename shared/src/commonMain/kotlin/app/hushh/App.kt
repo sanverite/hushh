@@ -158,7 +158,15 @@ private suspend fun startMesh(startRadio: StartRadio?): Mesh = starting.withLock
     val identity = IdentityCore()
     val feed = NearbyFeed()
     var radio: Radio? = null
-    val core = MeshCore(identity::self, identity::sign, identity::verify, radio = { radio?.handle(it) }, events = feed::onEvent)
+    val core = MeshCore(
+        identity::self, identity::sign, identity::verify,
+        radio = { radio?.handle(it) },
+        events = {
+            identity.onMeshEvent(it)
+            feed.onEvent(it)
+        },
+        pinnedSigningKey = identity::pinnedSigningKey,
+    )
     radio = startRadio?.invoke(core, feed)
     Mesh(core, identity, feed, radio).also { started = it }
 } }
@@ -172,7 +180,7 @@ private suspend fun unlock(mesh: Mesh, storage: Storage?) = starting.withLock {
     if (mesh.me != null || started !== mesh) return@withLock
     val (store, me) = withContext(Dispatchers.Default) { openAndLoad(storage) }
     mesh.store = store
-    mesh.identity.unlock(me)
+    mesh.identity.unlock(me, store)
     mesh.me = me
 }
 

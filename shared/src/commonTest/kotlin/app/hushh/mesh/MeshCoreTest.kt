@@ -79,7 +79,7 @@ class MeshCoreTest {
                 MeshEvent.PeerGone(rahul),
                 MeshEvent.PeerCount(0),
             ),
-            p.a.events,
+            p.a.events.filter { it !is MeshEvent.PeerAnnounced },
         )
     }
 

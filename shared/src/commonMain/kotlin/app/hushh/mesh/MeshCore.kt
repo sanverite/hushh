@@ -21,6 +21,8 @@ class MeshCore(
     private val verify: (signature: ByteArray, data: ByteArray, signingKey: ByteArray) -> Boolean,
     private val radio: (RadioCommand) -> Unit,
     private val events: (MeshEvent) -> Unit,
+    /** The signing key Identity pinned for a Noise key, if it knows one, e.g. from before a restart. */
+    private val pinnedSigningKey: (noisePublicKey: ByteArray) -> ByteArray? = { null },
 ) {
     /** The time of the last [tick], in milliseconds since the epoch. */
     private var now = 0L
@@ -471,7 +473,7 @@ class MeshCore(
         val announcement = Announcement.decode(packet.payload) ?: return false
         val peerId = PeerId(packet.senderId)
         if (PeerId.of(announcement.noisePublicKey) != peerId) return false
-        val pinned = peers[peerId]?.signingKey
+        val pinned = peers[peerId]?.signingKey ?: pinnedSigningKey(announcement.noisePublicKey)
         if (pinned != null && !pinned.contentEquals(announcement.signingPublicKey)) return false
         if (!hasValidSignature(packet, announcement.signingPublicKey)) return false
         peers[peerId] = PeerEntry(
@@ -480,6 +482,7 @@ class MeshCore(
             spokeV2At = if (announcement.hasCapabilities) now else peers[peerId]?.spokeV2At,
         )
         if (packet.ttl >= Packet.TTL) linkPeers[linkId] = peerId
+        events(MeshEvent.PeerAnnounced(peerId, announcement.nickname, announcement.noisePublicKey, announcement.signingPublicKey))
         updateReachable()
         return true
     }
@@ -809,6 +812,9 @@ sealed interface MeshEvent {
     /** A verified packet for this phone: a Nearby post, or a packet addressed to it. */
     class PacketReceived(val packet: Packet) : MeshEvent
     data class PeerReachable(val peer: Peer) : MeshEvent
+
+    /** A verified announce, with the keys it carried, for Identity to look up and pin. */
+    class PeerAnnounced(val peerId: PeerId, val nickname: String, val noisePublicKey: ByteArray, val signingPublicKey: ByteArray) : MeshEvent
     data class PeerGone(val peerId: PeerId) : MeshEvent
     data class PeerCount(val count: Int) : MeshEvent
 
