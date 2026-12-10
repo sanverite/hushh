@@ -2,6 +2,7 @@ package app.hushh
 
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.key
+import app.hushh.messaging.Appearance
 import app.hushh.messaging.Language
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
@@ -172,7 +173,12 @@ fun App(
     }
     LaunchedEffect(Unit) { core = startCore() }
     val state = core?.messaging?.state?.collectAsState()?.value
-    Localized(state?.language ?: Language.System) { MaterialTheme(colorScheme = if (isSystemInDarkTheme()) DarkColors else LightColors) {
+    val dark = when (state?.appearance ?: Appearance.Dark) {
+        Appearance.System -> isSystemInDarkTheme()
+        Appearance.Light -> false
+        Appearance.Dark -> true
+    }
+    Localized(state?.language ?: Language.System) { MaterialTheme(colorScheme = if (dark) DarkColors else LightColors) {
         // The radio starts once first launch is done: on iOS, starting it is what asks for Bluetooth.
         LaunchedEffect(core, state?.started) { if (state?.started == true && startRadio != null) core?.startRadio(startRadio) }
         // Notifies only in the background, and opening the app clears it.
@@ -411,7 +417,8 @@ fun App(
                             onOpen = { thread = it.fingerprint.hex },
                         ) { person, favourite -> running.post { messaging.setFavourite(person.fingerprint, favourite) } }
                         Tab.Settings -> SettingsScreen(
-                            nickname, state.language, { chosen -> running.post { messaging.setLanguage(chosen) } }, state.autoDelete, { period -> running.post { messaging.setAutoDelete(period) } },
+                            nickname, state.appearance, { chosen -> running.post { messaging.setAppearance(chosen) } },
+                            state.language, { chosen -> running.post { messaging.setLanguage(chosen) } }, state.autoDelete, { period -> running.post { messaging.setAutoDelete(period) } },
                             // Android only: iOS has no background toggle.
                             backgroundRelay = if (relay != null) state.backgroundRelay else null,
                             onBackgroundRelay = { on -> running.post { messaging.setBackgroundRelay(on) } },

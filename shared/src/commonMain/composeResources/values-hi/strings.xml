@@ -132,4 +132,8 @@
     <string name="people_verified">सत्यापित</string>
     <string name="settings_background">बैकग्राउंड में मैसेज पहुँचाते रहें</string>
     <string name="settings_background_body">मैसेज को और दूर पहुँचने में मदद करता है</string>
+    <string name="settings_appearance">रूप</string>
+    <string name="appearance_system">सिस्टम</string>
+    <string name="appearance_light">हल्का</string>
+    <string name="appearance_dark">गहरा</string>
 </resources>

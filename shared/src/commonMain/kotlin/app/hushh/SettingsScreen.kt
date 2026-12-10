@@ -22,6 +22,7 @@ import androidx.compose.material.icons.outlined.DateRange
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -43,9 +44,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
+import app.hushh.messaging.Appearance
 import app.hushh.messaging.AutoDelete
 import app.hushh.messaging.Language
 import hushh.shared.generated.resources.Res
+import hushh.shared.generated.resources.appearance_dark
+import hushh.shared.generated.resources.appearance_light
+import hushh.shared.generated.resources.appearance_system
 import hushh.shared.generated.resources.auto_delete_day
 import hushh.shared.generated.resources.auto_delete_hour
 import hushh.shared.generated.resources.auto_delete_week
@@ -57,6 +62,7 @@ import hushh.shared.generated.resources.panic_confirm_body
 import hushh.shared.generated.resources.panic_confirm_cancel
 import hushh.shared.generated.resources.panic_confirm_erase
 import hushh.shared.generated.resources.panic_confirm_title
+import hushh.shared.generated.resources.settings_appearance
 import hushh.shared.generated.resources.settings_auto_delete
 import hushh.shared.generated.resources.settings_background
 import hushh.shared.generated.resources.settings_background_body
@@ -75,12 +81,14 @@ import org.jetbrains.compose.resources.StringResource
 import org.jetbrains.compose.resources.stringResource
 
 /**
- * Settings (design screen 5): You (Nickname, Verify a person), App (Language, auto-delete and, on
- * Android, background relaying), then Panic Wipe with its tip.
+ * Settings (design screen 5): You (Nickname, Verify a person), App (Appearance, Language, auto-delete
+ * and, on Android, background relaying), then Panic Wipe with its tip.
  */
 @Composable
 fun SettingsScreen(
     nickname: String,
+    appearance: Appearance,
+    onAppearance: (Appearance) -> Unit,
     language: Language,
     onLanguage: (Language) -> Unit,
     autoDelete: AutoDelete,
@@ -95,6 +103,7 @@ fun SettingsScreen(
     var editing by remember { mutableStateOf(false) }
     var picking by remember { mutableStateOf(false) }
     var choosing by remember { mutableStateOf(false) }
+    var theming by remember { mutableStateOf(false) }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
         SectionTitle(Res.string.settings_section_you)
         SettingRow(
@@ -106,6 +115,10 @@ fun SettingsScreen(
             stringResource(Res.string.settings_verify), stringResource(Res.string.settings_verify_body), onClick = onVerify,
         )
         SectionTitle(Res.string.settings_section_app)
+        SettingRow(
+            { Icon(Icons.Outlined.Settings, contentDescription = null) },
+            stringResource(Res.string.settings_appearance), value = stringResource(appearance.label),
+        ) { theming = true }
         SettingRow(
             // Devanagari's first letter, standing for the language.
             { Text("अ", style = MaterialTheme.typography.titleMedium) },
@@ -132,6 +145,16 @@ fun SettingsScreen(
     if (editing) NicknameSheet(nickname, { editing = false }) {
         editing = false
         onNicknameChange(it)
+    }
+    if (theming) {
+        Sheet(onDismiss = { theming = false }) {
+            Text(stringResource(Res.string.settings_appearance), style = MaterialTheme.typography.titleMedium)
+            Spacer(Modifier.size(16.dp))
+            SegmentedPicker(Appearance.entries, appearance, { stringResource(it.label) }) {
+                theming = false
+                onAppearance(it)
+            }
+        }
     }
     if (choosing) {
         Sheet(onDismiss = { choosing = false }) {
@@ -249,6 +272,14 @@ internal fun fitsNickname(text: String) = text.encodeToByteArray().size <= MAX_N
 
 /** The Nickname to save from what was typed, trimmed; null to keep [current], as for an empty one. */
 internal fun newNickname(text: String, current: String) = text.trim().takeIf { it.isNotEmpty() && it != current }
+
+/** System, Light or Dark. */
+internal val Appearance.label
+    get() = when (this) {
+        Appearance.System -> Res.string.appearance_system
+        Appearance.Light -> Res.string.appearance_light
+        Appearance.Dark -> Res.string.appearance_dark
+    }
 
 /** System, English or हिन्दी: each language in its own script. */
 internal val Language.label

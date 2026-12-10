@@ -132,4 +132,8 @@
     <string name="people_verified">Verified</string>
     <string name="settings_background">Keep relaying in background</string>
     <string name="settings_background_body">Helps messages reach further</string>
+    <string name="settings_appearance">Appearance</string>
+    <string name="appearance_system">System</string>
+    <string name="appearance_light">Light</string>
+    <string name="appearance_dark">Dark</string>
 </resources>

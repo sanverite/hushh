@@ -46,6 +46,14 @@ class FirstLaunchTest {
     }
 
     @Test
+    fun theAppIsDarkUntilChangedAndTheChoiceSurvivesARestart() = withSodium {
+        val mesh = TestMesh(listOf(TestPhone("asha", store = store("asha"))), emptyList())
+        assertEquals(Appearance.Dark, mesh.phones[0].state.appearance)
+        mesh.phones[0].messaging.setAppearance(Appearance.System)
+        assertEquals(Appearance.System, mesh.restart(0).state.appearance)
+    }
+
+    @Test
     fun aNewNicknameReachesOthersInTheNextAnnounce() = withSodium {
         val mesh = TestMesh(listOf(TestPhone("asha"), TestPhone("bilal")), listOf(0 to 1))
         val (asha, bilal) = mesh.phones

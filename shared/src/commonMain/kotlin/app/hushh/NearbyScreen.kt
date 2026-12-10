@@ -203,7 +203,7 @@ internal fun Composer(onSend: (String) -> Unit, hint: String = stringResource(Re
 /** The counter shows once this few bytes are left. */
 private const val BYTES_LEFT_SHOWN = 40
 
-internal val WarningText @Composable get() = if (isSystemInDarkTheme()) Color(0xFFF2B33D) else Color(0xFF8A5A00)
+internal val WarningText @Composable get() = if (isDark()) Color(0xFFF2B33D) else Color(0xFF8A5A00)
 
 internal fun timeOf(epochMillis: Long): String {
     val time = Instant.fromEpochMilliseconds(epochMillis).toLocalDateTime(TimeZone.currentSystemDefault())

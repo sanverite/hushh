@@ -480,6 +480,9 @@ class Messaging(
     /** Settings → Keep relaying in background (Android, FR-13), or Stop in its notification. */
     fun setBackgroundRelay(on: Boolean) = changeSettings(settings.copy(backgroundRelay = on))
 
+    /** Settings → Appearance; the UI switches at once. */
+    fun setAppearance(appearance: Appearance) = changeSettings(settings.copy(appearance = appearance))
+
     /** Settings → Language; the UI switches at once. */
     fun setLanguage(language: Language) = changeSettings(settings.copy(language = language))
 
@@ -624,6 +627,7 @@ data class MessagingState(
     val autoDelete: AutoDelete = AutoDelete.Day,
     val language: Language = Language.System,
     val backgroundRelay: Boolean = true,
+    val appearance: Appearance = Appearance.Dark,
     val conversations: Map<Fingerprint, Conversation> = emptyMap(),
     val blocked: Set<Fingerprint> = emptySet(),
     /** The Groups this phone is in, and invites waiting for Join or Decline. */
@@ -717,6 +721,7 @@ private data class Settings(
     val autoDelete: AutoDelete = AutoDelete.Day,
     val language: Language = Language.System,
     val backgroundRelay: Boolean = true,
+    val appearance: Appearance = Appearance.Dark,
 )
 
 /** The state showing [settings]. */
@@ -726,7 +731,11 @@ private fun MessagingState.withSettings(settings: Settings) = copy(
     autoDelete = settings.autoDelete,
     language = settings.language,
     backgroundRelay = settings.backgroundRelay,
+    appearance = settings.appearance,
 )
+
+/** Light or dark: dark unless changed (design/BRIEF.md), or the phone's. */
+enum class Appearance { System, Light, Dark }
 
 /** The UI's language (FR-12): the phone's, or English or Hindi whatever the phone uses. */
 enum class Language(val code: String?) { System(null), English("en"), Hindi("hi") }

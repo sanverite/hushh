@@ -45,6 +45,7 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -68,6 +69,10 @@ import org.jetbrains.compose.resources.stringResource
  * than clips, so Hindi fits.
  */
 
+/** Whether the app is in its dark theme, which Settings may set apart from the phone's. */
+@Composable
+internal fun isDark() = MaterialTheme.colorScheme.background.luminance() < 0.5f
+
 /** The smallest touch target: 48 dp on Android, above iOS's 44 pt. */
 private val TOUCH = 48.dp
 
@@ -76,7 +81,7 @@ enum class BannerKind { Info, Warning, Danger }
 /** A rounded note above a screen's content, with an optional action under the text. */
 @Composable
 internal fun Banner(kind: BannerKind, text: String, modifier: Modifier = Modifier, action: String? = null, onAction: () -> Unit = {}) {
-    val dark = isSystemInDarkTheme()
+    val dark = isDark()
     val (background, accent) = when (kind) {
         BannerKind.Info -> MaterialTheme.colorScheme.secondaryContainer to MaterialTheme.colorScheme.primary
         BannerKind.Warning -> (if (dark) Color(0xFF3D3218) else Color(0xFFFFF1CC)) to WarningText
