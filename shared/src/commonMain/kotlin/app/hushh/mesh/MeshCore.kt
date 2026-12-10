@@ -342,14 +342,17 @@ class MeshCore(
             reassemble(linkId, packet)
         } else {
             val signingKey = peers[sender]?.signingKey
-            // bitchat sends Noise packets unsigned, since Noise authenticates them; a signature that is there must hold.
-            val mustBeSigned = packet.type !in NOISE_TYPES || packet.signature != null
+            // bitchat sends Noise and Group message packets unsigned, since what they carry is
+            // authenticated inside; a signature that is there must hold.
+            val mustBeSigned = packet.type !in UNSIGNED_TYPES || packet.signature != null
             if (signingKey != null && mustBeSigned && !hasValidSignature(packet, signingKey)) return
             verified = signingKey != null
             val forMe = ownId != null && packet.recipientId?.let { PeerId(it) } == ownId
-            // Only what Messaging handles goes up: Noise packets for this phone, and Nearby posts.
+            // Only what Messaging handles goes up: Noise packets for this phone, Nearby posts, and
+            // Group messages, from anyone, since their sender is checked inside.
             val deliver = (forMe && packet.type in NOISE_TYPES) || (packet.type == Packet.TYPE_MESSAGE && packet.isBroadcast())
-            if (verified && deliver) {
+            val groupMessage = packet.type == Packet.TYPE_GROUP_MESSAGE && packet.isBroadcast()
+            if ((verified && deliver) || groupMessage) {
                 events(MeshEvent.PacketReceived(packet))
             }
             // As bitchat, only the Peer on this Link may ask, since a reply can replay the whole store.
@@ -735,6 +738,9 @@ class MeshCore(
 
         /** noiseHandshake and noiseEncrypted: the only packets for this phone that go up to Messaging. */
         val NOISE_TYPES = setOf(TYPE_NOISE_HANDSHAKE, TYPE_NOISE_ENCRYPTED)
+
+        /** Types bitchat sends unsigned. */
+        val UNSIGNED_TYPES = NOISE_TYPES + Packet.TYPE_GROUP_MESSAGE
 
         /** Types hushh shows, so rebuilds from fragments: Nearby posts, Noise packets and Group messages. */
         val REASSEMBLED_TYPES = setOf(Packet.TYPE_MESSAGE, TYPE_NOISE_HANDSHAKE, TYPE_NOISE_ENCRYPTED, Packet.TYPE_GROUP_MESSAGE)

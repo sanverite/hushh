@@ -31,7 +31,7 @@ class TestPhone(
     val nickname: String,
     val identity: Identity = Identity.generate(),
     locked: Boolean = false,
-    private val store: SealedStore? = null,
+    val store: SealedStore? = null,
 ) {
     val self = LocalPeer(nickname, identity.noisePublicKey, identity.signingPublicKey)
     val identityEvents = mutableListOf<IdentityEvent>()
@@ -139,10 +139,10 @@ class TestMesh(phones: List<TestPhone>, private val edges: List<Pair<Int, Int>>)
         phones[to].linkUp("$to-$from", incoming = true)
     }
 
-    /** Rebuilds phone [i] as after an app restart: the same Identity, nothing in memory, the same Links. */
+    /** Rebuilds phone [i] as after an app restart: the same Identity and store, nothing in memory, the same Links. */
     fun restart(i: Int): TestPhone {
         val old = phones[i]
-        phones[i] = TestPhone(old.nickname, old.identity)
+        phones[i] = TestPhone(old.nickname, old.identity, store = old.store)
         wire(i)
         phones[i].tick(now)
         for ((a, b) in edges) if (a == i || b == i) connect(a, b)

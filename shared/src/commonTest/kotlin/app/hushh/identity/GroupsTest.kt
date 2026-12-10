@@ -1,0 +1,168 @@
+package app.hushh.identity
+
+import app.hushh.mesh.MeshEvent
+import app.hushh.mesh.Packet
+import app.hushh.mesh.TestMesh
+import app.hushh.mesh.TestPhone
+import app.hushh.mesh.withSodium
+import app.hushh.store.SealedStore
+import com.ionspin.kotlin.crypto.aead.AuthenticatedEncryptionWithAssociatedData
+import kotlinx.io.files.Path
+import kotlinx.io.files.SystemTemporaryDirectory
+import kotlin.random.Random
+import kotlin.test.Test
+import kotlin.test.assertContentEquals
+import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+/** Groups between real Identity and Mesh cores: invite, consent, then sealed messages over the Mesh. */
+class GroupsTest {
+    private val dir = Path(SystemTemporaryDirectory, "hushh-groups-test-${Random.nextLong().toULong()}")
+    private val dataKey = Random.nextBytes(32)
+    private fun store(name: String) = SealedStore(Path(dir, name), dataKey)
+
+    private val TestPhone.fingerprint get() = Fingerprint.of(identity.noisePublicKey)
+
+    /** What each phone opened of the Group messages it received. */
+    private val opened = mutableMapOf<TestPhone, MutableList<GroupOpened>>()
+    private val handled = mutableMapOf<TestPhone, Int>()
+
+    /** Asha, Bilal and Chen in a line, each with a store. */
+    private fun mesh() = TestMesh(
+        listOf(TestPhone("asha", store = store("asha")), TestPhone("bilal", store = store("bilal")), TestPhone("chen", store = store("chen"))),
+        listOf(0 to 1, 1 to 2),
+    )
+
+    /** Runs the Mesh, opening Noise and Group messages as Messaging will. */
+    private fun TestMesh.run(millis: Long = 3_000) {
+        repeat((millis / 100).toInt()) {
+            settle(100)
+            for (phone in phones) {
+                val received = phone.events.filterIsInstance<MeshEvent.PacketReceived>().map { it.packet }
+                for (packet in received.drop(handled[phone] ?: 0)) when (packet.type) {
+                    Packet.TYPE_NOISE_ENCRYPTED -> phone.identityCore.decrypt(packet)
+                    Packet.TYPE_GROUP_MESSAGE -> phone.identityCore.openGroupMessage(packet)?.let { opened.getOrPut(phone) { mutableListOf() } += it }
+                }
+                handled[phone] = received.size
+            }
+        }
+    }
+
+    private fun TestMesh.post(from: TestPhone, groupId: ByteArray, text: String) {
+        from.core.sendBroadcast(Packet.TYPE_GROUP_MESSAGE, assertNotNull(from.identityCore.sealGroupMessage(groupId, text)))
+        run()
+    }
+
+    private fun texts(phone: TestPhone) = opened[phone].orEmpty().map { it.text }
+
+    private fun invited(phone: TestPhone) = phone.identityEvents.filterIsInstance<IdentityEvent.GroupInvitePending>()
+
+    /** Asha makes a Group with Bilal and Chen, and both join. */
+    private fun TestMesh.formGroup(): ByteArray {
+        val (asha, bilal, chen) = phones
+        val groupId = assertNotNull(asha.identityCore.createGroup("Gate 3 crew", listOf(bilal.fingerprint, chen.fingerprint)))
+        run()
+        for (phone in listOf(bilal, chen)) {
+            val invite = invited(phone).single()
+            assertEquals("Gate 3 crew", invite.name)
+            assertEquals(asha.fingerprint, invite.from)
+            phone.identityCore.joinGroup(invite.groupId)
+        }
+        return groupId
+    }
+
+    @Test
+    fun threePhonesFormAGroupAndAllOpenEachOthersMessages() = withSodium {
+        val mesh = mesh()
+        val (asha, bilal, chen) = mesh.phones
+        val groupId = mesh.formGroup()
+
+        mesh.post(asha, groupId, "water at the east gate")
+        mesh.post(chen, groupId, "on my way")
+        mesh.post(bilal, groupId, "बिलाल यहाँ है")
+
+        assertEquals(listOf("on my way", "बिलाल यहाँ है"), texts(asha))
+        assertEquals(listOf("water at the east gate", "on my way"), texts(bilal))
+        assertEquals(listOf("water at the east gate", "बिलाल यहाँ है"), texts(chen))
+        assertEquals(asha.fingerprint, opened.getValue(bilal).first().from)
+        assertEquals(listOf(listOf("asha", "bilal", "chen")), listOf(chen.identityCore.groups().single().members.map { it.nickname }))
+    }
+
+    @Test
+    fun beforeJoiningNothingShowsAndNothingOpens() = withSodium {
+        val mesh = mesh()
+        val (asha, bilal, chen) = mesh.phones
+        val groupId = assertNotNull(asha.identityCore.createGroup("Gate 3 crew", listOf(bilal.fingerprint, chen.fingerprint)))
+        mesh.run()
+        assertTrue(bilal.identityCore.groups().isEmpty())
+        mesh.post(asha, groupId, "hello?")
+        assertTrue(texts(bilal).isEmpty())
+    }
+
+    @Test
+    fun aDeclinedInviteShowsNothingAndSendsNothingBack() = withSodium {
+        val mesh = mesh()
+        val (asha, bilal, chen) = mesh.phones
+        asha.identityCore.createGroup("Gate 3 crew", listOf(bilal.fingerprint, chen.fingerprint))
+        mesh.run()
+        val bilalSentBefore = ownNoisePackets(bilal)
+        bilal.identityCore.declineGroup(invited(bilal).single().groupId)
+        mesh.run(5_000)
+
+        assertTrue(bilal.identityCore.groups().isEmpty())
+        assertTrue(bilal.identityCore.pendingInvites().isEmpty())
+        assertEquals(bilalSentBefore, ownNoisePackets(bilal))
+    }
+
+    /** Noise transport packets [phone] originated (not relayed). */
+    private fun ownNoisePackets(phone: TestPhone) = phone.sent.filterIsInstance<app.hushh.mesh.RadioCommand.Write>()
+        .mapNotNull { Packet.decode(it.bytes) }
+        .count { it.type == Packet.TYPE_NOISE_ENCRYPTED && it.senderId.contentEquals(phone.identity.peerId.toBytes()) }
+
+    @Test
+    fun aMessageFromANonMemberOrWithAForgedSignatureIsRejected() = withSodium {
+        val mesh = mesh()
+        val (asha, bilal, _) = mesh.phones
+        val groupId = mesh.formGroup()
+        val key = asha.identityCore.groups().single().key
+        val epoch = asha.identityCore.groups().single().epoch
+
+        // Someone outside the roster who got hold of the key.
+        val outsider = Identity.generate()
+        val fromOutsider = GroupEnvelope.seal(outsider, "dave", groupId, epoch, key, "m-1", mesh.now, "I'm in your group")
+        assertNull(asha.identityCore.openGroupMessage(Packet(Packet.TYPE_GROUP_MESSAGE, outsider.peerId.toBytes(), mesh.now, fromOutsider.encode())))
+
+        // Bilal's signing key, but a signature by someone else.
+        val signature = outsider.sign("bitchat-group-msg-v1".encodeToByteArray())
+        val inner = GroupWire.tlv(1, "m-2".encodeToByteArray()) + GroupWire.tlv(2, bilal.identity.signingPublicKey) +
+            GroupWire.tlv(3, "bilal".encodeToByteArray()) + GroupWire.tlv(4, GroupWire.uint64(mesh.now)) +
+            GroupWire.tlv(5, "trust me".encodeToByteArray()) + GroupWire.tlv(6, signature)
+        val nonce = Random.nextBytes(12)
+        val sealed = AuthenticatedEncryptionWithAssociatedData.chaCha20Poly1305IetfEncrypt(
+            inner.asUByteArray(), (groupId + GroupWire.uint32(epoch)).asUByteArray(), nonce.asUByteArray(), key.asUByteArray(),
+        ).asByteArray()
+        val forged = GroupEnvelope(groupId, epoch, nonce, sealed)
+        assertNull(asha.identityCore.openGroupMessage(Packet(Packet.TYPE_GROUP_MESSAGE, outsider.peerId.toBytes(), mesh.now, forged.encode())))
+    }
+
+    @Test
+    fun theGroupSurvivesARestart() = withSodium {
+        val mesh = mesh()
+        val (asha, _, _) = mesh.phones
+        val groupId = mesh.formGroup()
+        val before = asha.identityCore.groups().single()
+
+        val ashaAgain = mesh.restart(0)
+        val bilalAgain = mesh.restart(1)
+        val after = ashaAgain.identityCore.groups().single()
+        assertContentEquals(groupId, after.id)
+        assertEquals("Gate 3 crew", after.name)
+        assertContentEquals(before.key, after.key)
+        assertEquals(before.members.map { it.fingerprint }, after.members.map { it.fingerprint })
+
+        mesh.post(ashaAgain, groupId, "still here")
+        assertEquals(listOf("still here"), texts(bilalAgain))
+    }
+}

@@ -241,7 +241,7 @@ One store holds everything that survives a restart: the own Identity, Known Iden
 
 The Mesh is a best-effort, crypto-agnostic carrier. It owns Links, Relay, routing, fragments, the catch-up store and the Peer table. Identity (#25) gives it two functions, signing what this phone originates and verifying an Ed25519 signature, and keeps the private key; Noise handshakes and encrypted packets addressed to this phone pass through it as opaque bytes, so a Relay bug cannot touch keys (NFR-1, FR-5).
 
-Interface to the rest of the app: **send broadcast**, **send to Peer**, **packet received for this phone**, **Peer reachable / gone**, **Peer count**. Only what Messaging handles goes up as **packet received**: verified Nearby posts, and Noise handshakes and encrypted packets addressed to this phone (including ones rebuilt from fragments). Sync requests, raw fragments and other bitchat-only types stay in the Mesh.
+Interface to the rest of the app: **send broadcast**, **send to Peer**, **packet received for this phone**, **Peer reachable / gone**, **Peer count**. Only what Messaging handles goes up as **packet received**: verified Nearby posts, Noise handshakes and encrypted packets addressed to this phone (including ones rebuilt from fragments), and Group messages from any sender, since bitchat broadcasts those unsigned and the sender's signature is inside the ciphertext. Sync requests, raw fragments and other bitchat-only types stay in the Mesh.
 
 | Path | Delivery | How |
 |---|---|---|

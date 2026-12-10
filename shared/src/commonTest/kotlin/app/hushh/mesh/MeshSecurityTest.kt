@@ -63,6 +63,24 @@ class MeshSecurityTest {
     }
 
     @Test
+    fun unsignedGroupMessagesAreDeliveredAndRelayedEvenFromUnknownSenders() = withSodium {
+        // bitchat broadcasts Group messages unsigned: the sender signs inside the ciphertext, which
+        // still holds for caught-up copies long after the sender's announce has gone.
+        val p = PhoneOnLinks(listOf("link-a", "link-c"))
+        val asha = Identity.generate()
+        p.announce(asha, "link-a")
+        val stranger = Identity.generate()
+        p.receive(Packet(Packet.TYPE_GROUP_MESSAGE, asha.peerId.toBytes(), p.now, "from asha".encodeToByteArray()), "link-a")
+        // Relayed by Asha, so one hop down.
+        val relayed = Packet(Packet.TYPE_GROUP_MESSAGE, stranger.peerId.toBytes(), p.now, "from a stranger".encodeToByteArray(), ttl = Packet.TTL - 1)
+        p.receive(relayed, "link-a")
+        val delivered = p.events.filterIsInstance<MeshEvent.PacketReceived>().filter { it.packet.type == Packet.TYPE_GROUP_MESSAGE }
+        assertEquals(listOf("from asha", "from a stranger"), delivered.map { it.packet.payload.decodeToString() })
+        p.tick(p.now + 1_000)
+        assertEquals(2, p.writes().count { it.linkId == "link-c" && Packet.decode(it.bytes)!!.type == Packet.TYPE_GROUP_MESSAGE })
+    }
+
+    @Test
     fun aNoisePacketWithAWrongSignatureIsDropped() = withSodium {
         val p = PhoneOnLinks(listOf("link-a"))
         val asha = Identity.generate()

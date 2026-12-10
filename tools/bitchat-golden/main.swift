@@ -91,3 +91,28 @@ for (name, nick) in [("qr", "quiet-otter-42"), ("qrHindi", "राहुल & co
 let nonceA = Data((0..<16).map { UInt8(0xA0 + $0) })
 print("verify.challenge", hex(verification.buildVerifyChallenge(noiseKeyHex: hex(noisePub), nonceA: nonceA)))
 print("verify.response", hex(verification.buildVerifyResponse(noiseKeyHex: hex(noisePub), nonceA: nonceA)!))
+
+// Private Groups, with bitchat's GroupProtocol.swift and GroupCrypto.swift. Rahul is a second member
+// and co-admin; the key, group ID and message ID are fixed.
+let rahulSign = try! Curve25519.Signing.PrivateKey(rawRepresentation: Data((0..<32).map { UInt8(0x40 + $0) }))
+let rahulNoise = try! Curve25519.KeyAgreement.PrivateKey(rawRepresentation: Data((0..<32).map { UInt8(0x60 + $0) }))
+let myFingerprint = hex(Data(SHA256.hash(data: noisePub)))
+let rahulFingerprint = hex(Data(SHA256.hash(data: rahulNoise.publicKey.rawRepresentation)))
+print("rahul.noisePub", hex(rahulNoise.publicKey.rawRepresentation)); print("rahul.signPub", hex(rahulSign.publicKey.rawRepresentation))
+let members = [GroupMember(fingerprint: myFingerprint, signingKey: signPub, nickname: "quiet-otter-42"),
+               GroupMember(fingerprint: rahulFingerprint, signingKey: rahulSign.publicKey.rawRepresentation, nickname: "राहुल")]
+let groupID = Data((0..<16).map { UInt8(0x10 + $0) })
+let groupKey = Data((0..<32).map { UInt8(0x80 + $0) })
+print("group.roster", hex(GroupRosterCoding.encode(members)!))
+let v1 = BitchatGroup(groupID: groupID, name: "Gate 3 crew", epoch: 1, members: members, creatorFingerprint: myFingerprint)
+print("group.stateV1", hex(GroupStatePayload.makeSigned(group: v1, key: groupKey, sign: { try? signKey.signature(for: $0) })!.encode()!))
+let v2 = BitchatGroup(groupID: groupID, name: "Gate 3 crew", epoch: 2, members: members, creatorFingerprint: myFingerprint,
+                      adminFingerprints: [myFingerprint, rahulFingerprint])
+print("group.stateV2", hex(GroupStatePayload.makeSigned(group: v2, key: groupKey, signerFingerprint: rahulFingerprint,
+                                                        sign: { try? rahulSign.signature(for: $0) })!.encode()!))
+print("group.message", hex(try! GroupCrypto.sealMessage(content: "meet at gate 3 🚪", messageID: "msg-1", senderNickname: "quiet-otter-42",
+                                                         senderSigningKey: signPub, timestampMs: ts, groupID: groupID, epoch: 1, key: groupKey,
+                                                         sign: { try? signKey.signature(for: $0) })))
+print("group.keySync", hex(GroupKeySyncRequestPayload.makeSigned(groupID: groupID, currentEpoch: 1, observedEpoch: 2,
+                                                                 requesterFingerprint: rahulFingerprint, timestampMs: ts,
+                                                                 sign: { try? rahulSign.signature(for: $0) })!.encode()!))
