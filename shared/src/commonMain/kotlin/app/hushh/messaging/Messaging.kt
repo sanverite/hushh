@@ -2,6 +2,7 @@ package app.hushh.messaging
 
 import app.hushh.identity.Fingerprint
 import app.hushh.identity.Group
+import app.hushh.identity.GroupInvite
 import app.hushh.identity.IdentityCore
 import app.hushh.identity.IdentityEvent
 import app.hushh.mesh.MeshCore
@@ -87,7 +88,7 @@ class Messaging(
             if (name.startsWith("$CONVERSATION-")) decode(Conversation.serializer(), bytes)?.let { conversations[it.fingerprint] = it }
             if (name.startsWith("$GROUP_CHAT-")) decode(GroupChat.serializer(), bytes)?.let { groupChats[it.id] = it }
         }
-        records[DELIVERIES]?.let { decode(ListSerializer(GroupDelivery.serializer()), it) }?.let { deliveries += it }
+        records[GROUP_OUTBOX]?.let { decode(ListSerializer(GroupDelivery.serializer()), it) }?.let { deliveries += it }
         refreshGroups()
         _state.update {
             it.copy(nearbyNoticeSeen = settings.nearbyNoticeSeen, autoDelete = settings.autoDelete, conversations = conversations.toMap(), blocked = blocks.toSet())
@@ -110,7 +111,10 @@ class Messaging(
                 nicknames[event.peer.id] = event.peer.nickname
                 identity.fingerprintOf(event.peer.id)?.let { reachable ->
                     // Back in range: pending messages go now, with the schedule started again.
-                    pending(reachable).forEach { attempts.remove(it.id) }
+                    pending(reachable).forEach {
+                        attempts.remove(it.id)
+                        attempt(reachable, it)
+                    }
                     deliver(reachable)
                 }
                 _state.update { state ->
@@ -237,7 +241,8 @@ class Messaging(
         if (deliveries.removeAll { it.group == id && it.member == opened.from.hex }) saveDeliveries()
         if (now - opened.timestamp > GROUP_MESSAGES_FOR) return
         if (groupChats[id]?.messages?.any { it.id == opened.messageId } == true) return
-        val message = GroupMessage(opened.messageId, opened.from.hex, opened.nickname, opened.text, opened.timestamp)
+        // Received time, as for Direct Messages, so auto-delete doesn't depend on the sender's clock.
+        val message = GroupMessage(opened.messageId, opened.from.hex, opened.nickname, opened.text, now)
         if (saveGroupChat(id, unread = true) { it + message }) newMessage()
     }
 
@@ -268,14 +273,19 @@ class Messaging(
         if (deliveries.removeAll(stale)) saveDeliveries()
     }
 
+    /** Stores one record of [kind] for [id]; it throws if the write fails. */
+    private fun putRecord(kind: String, id: String, text: String) {
+        store?.let { it.put(it.recordName(kind, id.encodeToByteArray()), text.encodeToByteArray()) }
+    }
+
     private fun saveDeliveries() {
-        store?.put(DELIVERIES, json.encodeToString(ListSerializer(GroupDelivery.serializer()), deliveries).encodeToByteArray())
+        store?.put(GROUP_OUTBOX, json.encodeToString(ListSerializer(GroupDelivery.serializer()), deliveries).encodeToByteArray())
     }
 
     private fun saveGroupChat(id: String, unread: Boolean, change: (List<GroupMessage>) -> List<GroupMessage>): Boolean {
         val chat = GroupChat(id, change(groupChats[id]?.messages.orEmpty()), unread)
         try {
-            store?.put(store!!.recordName(GROUP_CHAT, id.encodeToByteArray()), json.encodeToString(GroupChat.serializer(), chat).encodeToByteArray())
+            putRecord(GROUP_CHAT, id, json.encodeToString(GroupChat.serializer(), chat))
         } catch (e: Exception) {
             return false
         }
@@ -358,7 +368,9 @@ class Messaging(
                 if (!allowed(from)) return
                 val (id, text) = DirectPayload.parseMessage(body) ?: return
                 val known = conversations[from]?.messages?.any { it.id == id } == true
-                if (!known) {
+                // bitchat's "[FAVORITED]:<npub>" and "[UNFAVORITED]:<npub>" markers are consumed, never shown.
+                val marker = text.startsWith("[FAVORITED]") || text.startsWith("[UNFAVORITED]")
+                if (!known && !marker) {
                     if (!save(from) { it + DirectMessage(id, outgoing = false, text, now, Status.Delivered) }) return
                     newMessage()
                 }
@@ -397,7 +409,7 @@ class Messaging(
         val nickname = identity.lookup(with)?.nickname ?: old?.nickname.orEmpty()
         val conversation = Conversation(with.hex, nickname, change(old?.messages.orEmpty()))
         try {
-            store?.put(store!!.recordName(CONVERSATION, with.hex.encodeToByteArray()), json.encodeToString(Conversation.serializer(), conversation).encodeToByteArray())
+            putRecord(CONVERSATION, with.hex, json.encodeToString(Conversation.serializer(), conversation))
         } catch (e: Exception) {
             return false
         }
@@ -568,7 +580,7 @@ class Messaging(
         private const val CONVERSATION = "conversation"
         private const val BLOCKS = "blocks"
         private const val GROUP_CHAT = "group-chat"
-        private const val DELIVERIES = "group-outbox"
+        private const val GROUP_OUTBOX = "group-outbox"
         const val GROUP_MESSAGES_FOR = 6 * 60 * 60 * 1_000L
         private const val SWEEP_EVERY = 60_000L
         const val MAX_UNSENT_PER_RECIPIENT = 100
@@ -578,6 +590,9 @@ class Messaging(
         private val json = Json { ignoreUnknownKeys = true }
     }
 }
+
+/** The short tag shown after a shared Nickname: the first 4 hex digits of the fingerprint (the Peer ID's start), "#3f9a". */
+private fun tagOf(hex: String) = "#" + hex.take(4)
 
 /** What the screens show. */
 data class MessagingState(
@@ -599,7 +614,7 @@ data class MessagingState(
     val blocked: Set<Fingerprint> = emptySet(),
     /** The Groups this phone is in, and invites waiting for Join or Decline. */
     val groups: List<Group> = emptyList(),
-    val invites: List<app.hushh.identity.GroupInvite> = emptyList(),
+    val invites: List<GroupInvite> = emptyList(),
     /** Each Group's messages, by group ID in hex. */
     val groupChats: Map<String, GroupChat> = emptyMap(),
 ) {
@@ -621,7 +636,7 @@ data class NearbyPost(
     val isMine: Boolean,
 ) {
     /** A short tag from the sender's fingerprint, whose first bytes are the Peer ID: "#3f9a". */
-    val tag get() = "#" + sender.hex.take(4)
+    val tag get() = tagOf(sender.hex)
 }
 
 /** Someone in People: reachable now, a Favourite, or both. */
@@ -632,7 +647,7 @@ data class Person(
     val favourite: Boolean,
     val verified: Boolean,
 ) {
-    val tag get() = "#" + fingerprint.hex.take(4)
+    val tag get() = tagOf(fingerprint.hex)
 }
 
 /** A Direct Message conversation, stored as one sealed record. */
@@ -664,7 +679,7 @@ data class GroupChat(val id: String, val messages: List<GroupMessage>, val unrea
 /** A Group message. [from] is the sender's fingerprint in hex, null for this phone's own (shown as sent ✓). */
 @Serializable
 data class GroupMessage(val id: String, val from: String?, val nickname: String, val text: String, val sentAt: Long) {
-    val tag get() = from?.let { "#" + it.take(4) }
+    val tag get() = from?.let(::tagOf)
 }
 
 /** An invite or key update, at [epoch], still to reach [member] of [group] (hex); it expires with auto-delete from [queuedAt]. */

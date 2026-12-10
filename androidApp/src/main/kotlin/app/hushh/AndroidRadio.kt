@@ -54,7 +54,7 @@ import java.util.UUID
  * object that our own writes also set, so in a rare race one received packet is lost.
  */
 @SuppressLint("MissingPermission") // every Bluetooth call happens only while hasPermissions() holds
-class AndroidRadio(private val context: Context, private val core: MeshCore, private val feed: Messaging) : Radio {
+class AndroidRadio(private val context: Context, private val core: MeshCore, private val messaging: Messaging) : Radio {
     private val main = Handler(Looper.getMainLooper())
     private val bluetooth = context.getSystemService(BluetoothManager::class.java)
     private val power = context.getSystemService(PowerManager::class.java)
@@ -153,7 +153,7 @@ class AndroidRadio(private val context: Context, private val core: MeshCore, pri
 
     private fun start() {
         val adapter = bluetooth.adapter ?: return
-        if (adapter.bluetoothLeAdvertiser == null || !adapter.isMultipleAdvertisementSupported) feed.discoverable(false)
+        if (adapter.bluetoothLeAdvertiser == null || !adapter.isMultipleAdvertisementSupported) messaging.discoverable(false)
         if (server == null) openServer()
         updateScan()
     }
@@ -173,7 +173,7 @@ class AndroidRadio(private val context: Context, private val core: MeshCore, pri
     // Peripheral role: our GATT server, and advertising once its service is added.
 
     private fun openServer() {
-        val server = bluetooth.openGattServer(context, serverCallback) ?: return feed.discoverable(false)
+        val server = bluetooth.openGattServer(context, serverCallback) ?: return messaging.discoverable(false)
         val characteristic = BluetoothGattCharacteristic(
             CHARACTERISTIC_UUID,
             BluetoothGattCharacteristic.PROPERTY_NOTIFY or BluetoothGattCharacteristic.PROPERTY_WRITE or
@@ -191,7 +191,7 @@ class AndroidRadio(private val context: Context, private val core: MeshCore, pri
     }
 
     private fun advertise() {
-        val advertiser = bluetooth.adapter?.bluetoothLeAdvertiser ?: return feed.discoverable(false)
+        val advertiser = bluetooth.adapter?.bluetoothLeAdvertiser ?: return messaging.discoverable(false)
         val settings = AdvertiseSettings.Builder()
             .setAdvertiseMode(AdvertiseSettings.ADVERTISE_MODE_BALANCED)
             .setTxPowerLevel(AdvertiseSettings.ADVERTISE_TX_POWER_MEDIUM)
@@ -204,18 +204,18 @@ class AndroidRadio(private val context: Context, private val core: MeshCore, pri
 
     private val advertiseCallback = object : AdvertiseCallback() {
         override fun onStartSuccess(settingsInEffect: AdvertiseSettings) {
-            main.post { feed.discoverable(true) }
+            main.post { messaging.discoverable(true) }
         }
 
         override fun onStartFailure(errorCode: Int) {
             // Already advertising is fine; anything else means other phones can't find this one.
-            if (errorCode != ADVERTISE_FAILED_ALREADY_STARTED) main.post { feed.discoverable(false) }
+            if (errorCode != ADVERTISE_FAILED_ALREADY_STARTED) main.post { messaging.discoverable(false) }
         }
     }
 
     private val serverCallback = object : BluetoothGattServerCallback() {
         override fun onServiceAdded(status: Int, service: BluetoothGattService) {
-            main.post { if (status == BluetoothGatt.GATT_SUCCESS) advertise() else feed.discoverable(false) }
+            main.post { if (status == BluetoothGatt.GATT_SUCCESS) advertise() else messaging.discoverable(false) }
         }
 
         // Android reports every LE connection here, ours as central too, so a central only becomes

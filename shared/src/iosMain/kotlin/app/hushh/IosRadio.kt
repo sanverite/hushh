@@ -70,7 +70,7 @@ import platform.posix.memcpy
  * restored once the UI starts the Mesh again (starting the Mesh without UI is #70).
  */
 @OptIn(ExperimentalForeignApi::class, BetaInteropApi::class)
-class IosRadio(private val core: MeshCore, private val feed: Messaging) :
+class IosRadio(private val core: MeshCore, private val messaging: Messaging) :
     NSObject(), CBCentralManagerDelegateProtocol, CBPeripheralManagerDelegateProtocol, CBPeripheralDelegateProtocol {
 
     private lateinit var central: CBCentralManager
@@ -111,7 +111,7 @@ class IosRadio(private val core: MeshCore, private val feed: Messaging) :
     private val observers = mutableListOf<Any>()
 
     fun begin() {
-        feed.keepOpenHint(true)
+        messaging.keepOpenHint(true)
         central = CBCentralManager(this, null, mapOf<Any?, Any>(CBCentralManagerOptionRestoreIdentifierKey to "app.hushh.central"))
         peripheralManager = CBPeripheralManager(this, null, mapOf<Any?, Any>(CBPeripheralManagerOptionRestoreIdentifierKey to "app.hushh.peripheral"))
         val center = NSNotificationCenter.defaultCenter

@@ -1,6 +1,7 @@
 package app.hushh.messaging
 
 import app.hushh.identity.Fingerprint
+import app.hushh.mesh.Packet
 import app.hushh.mesh.TestMesh
 import app.hushh.mesh.TestPhone
 import app.hushh.mesh.withSodium
@@ -79,5 +80,19 @@ class FavouritesTest {
         asha.messaging.setFavourite(mesh.phones[1].fingerprint, true)
         asha.messaging.setFavourite(mesh.phones[1].fingerprint, false)
         assertTrue(asha.sent.isEmpty())
+    }
+
+    @Test
+    fun anIncomingFavoritedMarkerFromBitchatIsNotShownAsAMessage() = withSodium {
+        val mesh = mesh()
+        val (asha, bilal) = mesh.phones
+        bilal.messaging.sendDirect(asha.fingerprint, "hi")
+        mesh.settle(15_000)
+        // As bitchat sends it when Bilal stars Asha.
+        val marker = DirectPayload.message("6F1D2C3B-4A59-4E6F-8D7C-0B1A2F3E4D5C", "[FAVORITED]:npub1qqqq")!!
+        bilal.core.sendToPeer(asha.self.peerId, Packet.TYPE_NOISE_ENCRYPTED, bilal.identityCore.encrypt(asha.fingerprint, marker)!!)
+        mesh.settle()
+        assertEquals(listOf("hi"), asha.state.conversations.getValue(bilal.fingerprint).messages.map { it.text })
+        assertEquals(1, asha.newMessages)
     }
 }
