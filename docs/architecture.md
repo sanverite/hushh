@@ -110,7 +110,7 @@ flowchart TB
     UI --> QR{{QR scanner seam}}
 ```
 
-Mesh, Identity and Messaging run on one core thread with no locks. Storage I/O runs on a background thread and its results come back to the core thread as events. Everything that differs per platform sits behind a seam with one adapter per OS.
+Mesh, Identity and Messaging run on one core thread with no locks. Loading the store runs on a background thread and its result comes back to the core thread as an event; writes stay on the core thread, since each replaces one small file atomically and a failed write must be known at once (a Direct Message shows "Not sent"). Everything that differs per platform sits behind a seam with one adapter per OS.
 
 ## Flows
 

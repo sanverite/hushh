@@ -185,7 +185,7 @@ class SealedStoreTest {
 }
 
 /** The data key held in memory, standing in for the platform keystore in host tests. */
-private class KeyInMemory : Keystore {
+internal class KeyInMemory : Keystore {
     private var key: ByteArray? = null
     var unavailable = false
 
