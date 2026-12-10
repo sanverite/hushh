@@ -91,7 +91,7 @@ class Messaging(
         records[GROUP_OUTBOX]?.let { decode(ListSerializer(GroupDelivery.serializer()), it) }?.let { deliveries += it }
         refreshGroups()
         _state.update {
-            it.copy(started = settings.started, nearbyNoticeSeen = settings.nearbyNoticeSeen, autoDelete = settings.autoDelete, conversations = conversations.toMap(), blocked = blocks.toSet())
+            it.copy(started = settings.started, nearbyNoticeSeen = settings.nearbyNoticeSeen, autoDelete = settings.autoDelete, language = settings.language, conversations = conversations.toMap(), blocked = blocks.toSet())
         }
         refreshPeople()
     }
@@ -481,6 +481,13 @@ class Messaging(
      * How long messages are kept (FR-9). Each message's expiry is its sent or received time plus the
      * period, so a change applies to every stored message, at once.
      */
+    /** Settings → Language; the UI switches at once. */
+    fun setLanguage(language: Language) {
+        settings = settings.copy(language = language)
+        saveSettings()
+        _state.update { it.copy(language = language) }
+    }
+
     fun setAutoDelete(period: AutoDelete) {
         settings = settings.copy(autoDelete = period)
         saveSettings()
@@ -619,6 +626,7 @@ data class MessagingState(
     val started: Boolean? = null,
     val nearbyNoticeSeen: Boolean? = null,
     val autoDelete: AutoDelete = AutoDelete.Day,
+    val language: Language = Language.System,
     val conversations: Map<Fingerprint, Conversation> = emptyMap(),
     val blocked: Set<Fingerprint> = emptySet(),
     /** The Groups this phone is in, and invites waiting for Join or Decline. */
@@ -706,4 +714,12 @@ enum class AutoDelete(val millis: Long) {
 private class FavouriteRecord(val fingerprint: String, val addedAt: Long)
 
 @Serializable
-private data class Settings(val started: Boolean = false, val nearbyNoticeSeen: Boolean = false, val autoDelete: AutoDelete = AutoDelete.Day)
+private data class Settings(
+    val started: Boolean = false,
+    val nearbyNoticeSeen: Boolean = false,
+    val autoDelete: AutoDelete = AutoDelete.Day,
+    val language: Language = Language.System,
+)
+
+/** The UI's language (FR-12): the phone's, or English or Hindi whatever the phone uses. */
+enum class Language(val code: String?) { System(null), English("en"), Hindi("hi") }

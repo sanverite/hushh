@@ -11,7 +11,7 @@ import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
-/** First launch (#72): shown until Start, and the Nickname edited there reaches announces. */
+/** First launch (#72) and the language choice (#74), as stored in the settings. */
 class FirstLaunchTest {
     private val dir = Path(SystemTemporaryDirectory, "hushh-first-launch-test-${Random.nextLong().toULong()}")
     private val dataKey = Random.nextBytes(32)
@@ -25,6 +25,15 @@ class FirstLaunchTest {
         mesh.phones[0].messaging.start()
         assertEquals(true, mesh.phones[0].state.started)
         assertEquals(true, mesh.restart(0).state.started)
+    }
+
+    @Test
+    fun theLanguageChoiceSurvivesARestart() = withSodium {
+        val mesh = TestMesh(listOf(TestPhone("asha", store = store("asha"))), emptyList())
+        assertEquals(Language.System, mesh.phones[0].state.language)
+        mesh.phones[0].messaging.setLanguage(Language.Hindi)
+        assertEquals(Language.Hindi, mesh.phones[0].state.language)
+        assertEquals(Language.Hindi, mesh.restart(0).state.language)
     }
 
     @Test

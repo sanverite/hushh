@@ -1,5 +1,8 @@
 package app.hushh
 
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.key
+import app.hushh.messaging.Language
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.tween
@@ -144,7 +147,7 @@ fun App(
     permissions: Permissions? = null,
     startRadio: StartRadio? = null,
 ) {
-    MaterialTheme(colorScheme = if (isSystemInDarkTheme()) DarkColors else LightColors) {
+    Localized(language) { MaterialTheme(colorScheme = if (isSystemInDarkTheme()) DarkColors else LightColors) {
         var mesh by remember { mutableStateOf<Core?>(null) }
         var erasing by remember { mutableStateOf(false) }
         // Starts the Core, and again once a Panic Wipe has deleted every file.
@@ -158,6 +161,7 @@ fun App(
             }
         }
         val state = mesh?.messaging?.state?.collectAsState()?.value
+        LaunchedEffect(state?.language) { language = state?.language ?: Language.System }
         // The radio starts once first launch is done: on iOS, starting it is what asks for Bluetooth.
         LaunchedEffect(mesh, state?.started) { if (state?.started == true && startRadio != null) mesh?.startRadio(startRadio) }
         // Notifies only in the background, and opening the app clears it.
@@ -381,7 +385,7 @@ fun App(
                             onOpen = { thread = it.fingerprint.hex },
                         ) { person, favourite -> running.post { messaging.setFavourite(person.fingerprint, favourite) } }
                         Tab.Settings -> SettingsScreen(
-                            nickname, state.autoDelete, { period -> running.post { messaging.setAutoDelete(period) } },
+                            nickname, state.language, { chosen -> running.post { messaging.setLanguage(chosen) } }, state.autoDelete, { period -> running.post { messaging.setAutoDelete(period) } },
                             onVerify = { verifying = true }, onPanicWipe = wipe,
                         ) { new ->
                             nickname = new
@@ -392,10 +396,22 @@ fun App(
                 if (holding) HoldHint(Modifier.align(Alignment.TopCenter))
             }
         }
-    }
+    } }
 }
 
 private enum class Picking { New, Add }
+
+/** The language chosen in Settings, held here so the whole app, theme included, switches at once. */
+private var language by mutableStateOf(Language.System)
+
+/**
+ * Shows [content] in [language]'s strings (FR-12, #74): System follows the phone; English and Hindi
+ * replace it through the platform's locale, and [key] rebuilds the screens, so a switch needs no restart.
+ */
+@Composable
+private fun Localized(language: Language, content: @Composable () -> Unit) {
+    CompositionLocalProvider(appLanguage(language.code)) { key(language) { content() } }
+}
 
 /** What the core answers to [question], asked again whenever [keys] change; null until it has. */
 @Composable

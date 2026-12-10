@@ -43,10 +43,15 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import app.hushh.messaging.AutoDelete
+import app.hushh.messaging.Language
 import hushh.shared.generated.resources.Res
 import hushh.shared.generated.resources.auto_delete_day
 import hushh.shared.generated.resources.auto_delete_hour
 import hushh.shared.generated.resources.auto_delete_week
+import hushh.shared.generated.resources.language_english
+import hushh.shared.generated.resources.language_hindi
+import hushh.shared.generated.resources.language_system
+import hushh.shared.generated.resources.settings_language
 import hushh.shared.generated.resources.panic_confirm_body
 import hushh.shared.generated.resources.panic_confirm_cancel
 import hushh.shared.generated.resources.panic_confirm_erase
@@ -73,6 +78,8 @@ import org.jetbrains.compose.resources.stringResource
 @Composable
 fun SettingsScreen(
     nickname: String,
+    language: Language,
+    onLanguage: (Language) -> Unit,
     autoDelete: AutoDelete,
     onAutoDelete: (AutoDelete) -> Unit,
     onVerify: () -> Unit,
@@ -82,6 +89,7 @@ fun SettingsScreen(
     var confirming by remember { mutableStateOf(false) }
     var editing by remember { mutableStateOf(false) }
     var picking by remember { mutableStateOf(false) }
+    var choosing by remember { mutableStateOf(false) }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
         SectionTitle(Res.string.settings_section_you)
         SettingRow(
@@ -93,6 +101,11 @@ fun SettingsScreen(
             stringResource(Res.string.settings_verify), stringResource(Res.string.settings_verify_body), onClick = onVerify,
         )
         SectionTitle(Res.string.settings_section_app)
+        SettingRow(
+            // Devanagari's first letter, standing for the language.
+            { Text("अ", style = MaterialTheme.typography.titleMedium) },
+            stringResource(Res.string.settings_language), value = stringResource(language.label),
+        ) { choosing = true }
         SettingRow(
             { Icon(Icons.Outlined.DateRange, contentDescription = null) },
             stringResource(Res.string.settings_auto_delete), value = stringResource(autoDelete.label),
@@ -107,6 +120,16 @@ fun SettingsScreen(
     if (editing) NicknameSheet(nickname, { editing = false }) {
         editing = false
         onNicknameChange(it)
+    }
+    if (choosing) {
+        Sheet(onDismiss = { choosing = false }) {
+            Text(stringResource(Res.string.settings_language), style = MaterialTheme.typography.titleMedium)
+            Spacer(Modifier.size(16.dp))
+            SegmentedPicker(Language.entries, language, { stringResource(it.label) }) {
+                choosing = false
+                onLanguage(it)
+            }
+        }
     }
     if (picking) {
         Sheet(onDismiss = { picking = false }) {
@@ -209,6 +232,14 @@ private fun NicknameSheet(nickname: String, onDismiss: () -> Unit, onSave: (Stri
 
 /** An announce carries the Nickname in a one-byte-length TLV. */
 internal const val MAX_NICKNAME_BYTES = 255
+
+/** System, English or हिन्दी: each language in its own script. */
+internal val Language.label
+    get() = when (this) {
+        Language.System -> Res.string.language_system
+        Language.English -> Res.string.language_english
+        Language.Hindi -> Res.string.language_hindi
+    }
 
 /** "1 h", "24 h" or "7 days". */
 internal val AutoDelete.label
