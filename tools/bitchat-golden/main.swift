@@ -67,3 +67,27 @@ emitFragments("fragments", BitchatPacket(type: 0x02, senderID: peerID, recipient
 emitFragments("fragmentsV2", BitchatPacket(type: 0x11, senderID: peerID, recipientID: Data([1,2,3,4,5,6,7,8]), timestamp: ts + 6,
                                            payload: varied, signature: fixedSignature, ttl: 6, version: 2,
                                            route: [Data([9,9,9,9,9,9,9,9])]), maxChunk: 200)
+
+// QR verification, with bitchat's VerificationService. CryptoKit's Ed25519 signatures are randomised,
+// so the test checks that bitchat's signatures verify, and compares every other byte.
+final class KeysTransport: Transport {
+  func noiseStaticPublicKeyData() -> Data { noisePub }
+  func noiseSigningPublicKeyData() -> Data { signPub }
+  func noiseSignData(_ data: Data) -> Data? { try? signKey.signature(for: data) }
+  func noiseVerifySignature(_ signature: Data, for data: Data, publicKey: Data) -> Bool {
+    (try? Curve25519.Signing.PublicKey(rawRepresentation: publicKey))?.isValidSignature(signature, for: data) ?? false
+  }
+}
+let verification = VerificationService.shared
+verification.configure(with: KeysTransport())
+for (name, nick) in [("qr", "quiet-otter-42"), ("qrHindi", "राहुल & co?")] {
+  let unsigned = VerificationService.VerificationQR(v: 1, noiseKeyHex: hex(noisePub), signKeyHex: hex(signPub), npub: nil,
+                                                    nickname: nick, ts: 1_763_700_000, nonceB64: "AAECAwQFBgcICQoLDA0ODw", sigHex: "")
+  let qr = VerificationService.VerificationQR(v: 1, noiseKeyHex: unsigned.noiseKeyHex, signKeyHex: unsigned.signKeyHex, npub: nil,
+                                              nickname: nick, ts: unsigned.ts, nonceB64: unsigned.nonceB64,
+                                              sigHex: hex(try! signKey.signature(for: unsigned.canonicalBytes())))
+  print(name + ".canonical", hex(qr.canonicalBytes())); print(name + ".url", qr.toURLString())
+}
+let nonceA = Data((0..<16).map { UInt8(0xA0 + $0) })
+print("verify.challenge", hex(verification.buildVerifyChallenge(noiseKeyHex: hex(noisePub), nonceA: nonceA)))
+print("verify.response", hex(verification.buildVerifyResponse(noiseKeyHex: hex(noisePub), nonceA: nonceA)!))

@@ -40,6 +40,10 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
+import androidx.navigationevent.NavigationEventInfo
+import androidx.navigationevent.compose.NavigationBackHandler
+import androidx.navigationevent.compose.rememberNavigationEventState
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.remember
@@ -47,6 +51,8 @@ import androidx.compose.runtime.rememberCoroutineScope
 import app.hushh.store.Keystore
 import app.hushh.identity.Identity
 import app.hushh.identity.IdentityCore
+import app.hushh.identity.IdentityEvent
+import app.hushh.identity.QrCheck
 import app.hushh.identity.Me
 import app.hushh.identity.loadOrCreateMe
 import app.hushh.identity.randomNickname
@@ -75,6 +81,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import app.hushh.mesh.MeshCore
+import app.hushh.mesh.MeshEvent
+import app.hushh.mesh.Packet
+import app.hushh.mesh.PeerId
 import app.hushh.mesh.NearbyFeed
 import app.hushh.mesh.RadioCommand
 import com.ionspin.kotlin.crypto.LibsodiumInitializer
@@ -127,6 +136,34 @@ private class Mesh(val core: MeshCore, val identity: IdentityCore, val feed: Nea
 
     /** This phone's Identity and Nickname; null while the keystore can't be read. */
     var me by mutableStateOf<Me?>(null)
+
+    /** The Peers shown with the Verified badge. */
+    var verified by mutableStateOf(emptySet<PeerId>())
+
+    /** The last scan on the Verify screen, until it is left. */
+    var verifyResult by mutableStateOf<VerifyResult?>(null)
+
+    fun scanned(text: String) {
+        verifyResult = when (identity.startVerification(text)) {
+            QrCheck.Valid -> VerifyResult.Checking
+            QrCheck.ClockWrong -> VerifyResult.ClockWrong
+            QrCheck.Invalid -> VerifyResult.NoMatch
+        }
+        // A code with changed keys clears Verified.
+        verified = identity.verifiedPeerIds()
+    }
+
+    fun onIdentityEvent(event: IdentityEvent) {
+        val checking = verifyResult == VerifyResult.Checking
+        when (event) {
+            is IdentityEvent.Verified -> {
+                verified = identity.verifiedPeerIds()
+                if (checking) verifyResult = VerifyResult.Verified(identity.lookup(event.fingerprint)?.nickname.orEmpty())
+            }
+            is IdentityEvent.VerificationFailed -> if (checking) verifyResult = VerifyResult.NoMatch
+            else -> {}
+        }
+    }
 }
 
 private var started: Mesh? = null
@@ -156,7 +193,8 @@ typealias StartRadio = (MeshCore, NearbyFeed) -> Radio
 private suspend fun startMesh(startRadio: StartRadio?): Mesh = starting.withLock { started ?: run {
     LibsodiumInitializer.initialize()
     var mesh: MeshCore? = null
-    val identity = IdentityCore(send = { to, type, payload -> mesh?.sendToPeer(to, type, payload) })
+    var holder: Mesh? = null
+    val identity = IdentityCore(send = { to, type, payload -> mesh?.sendToPeer(to, type, payload) }, events = { holder?.onIdentityEvent(it) })
     val feed = NearbyFeed()
     var radio: Radio? = null
     val core = MeshCore(
@@ -165,12 +203,17 @@ private suspend fun startMesh(startRadio: StartRadio?): Mesh = starting.withLock
         events = {
             identity.onMeshEvent(it)
             feed.onEvent(it)
+            // Until Messaging (#26) opens them, Noise messages are opened only for what Identity handles: verification.
+            if (it is MeshEvent.PacketReceived && it.packet.type == Packet.TYPE_NOISE_ENCRYPTED) identity.decrypt(it.packet)
         },
         pinnedSigningKey = identity::pinnedSigningKey,
     )
     mesh = core
     radio = startRadio?.invoke(core, feed)
-    Mesh(core, identity, feed, radio).also { started = it }
+    Mesh(core, identity, feed, radio).also {
+        holder = it
+        started = it
+    }
 } }
 
 /**
@@ -183,6 +226,7 @@ private suspend fun unlock(mesh: Mesh, storage: Storage?) = starting.withLock {
     val (store, me) = withContext(Dispatchers.Default) { openAndLoad(storage) }
     mesh.store = store
     mesh.identity.unlock(me, store)
+    mesh.verified = mesh.identity.verifiedPeerIds()
     mesh.me = me
 }
 
@@ -216,7 +260,7 @@ private suspend fun openAndLoad(storage: Storage?): Pair<SealedStore?, Me> {
 }
 
 @Composable
-fun App(storage: Storage? = null, startRadio: StartRadio? = null) {
+fun App(storage: Storage? = null, scanQr: ScanQr? = null, startRadio: StartRadio? = null) {
     MaterialTheme(colorScheme = if (isSystemInDarkTheme()) DarkColors else LightColors) {
         var mesh by remember { mutableStateOf<Mesh?>(null) }
         var erasing by remember { mutableStateOf(false) }
@@ -240,6 +284,15 @@ fun App(storage: Storage? = null, startRadio: StartRadio? = null) {
         var nickname by remember(me) { mutableStateOf(me?.nickname ?: "") }
         var tab by rememberSaveable { mutableStateOf(Tab.Nearby) }
         var holding by remember { mutableStateOf(false) }
+        var verifying by rememberSaveable { mutableStateOf(false) }
+        var scanning by rememberSaveable { mutableStateOf(false) }
+        // This phone's code, made again every minute so it is always well inside bitchat's ± 5 min.
+        val code by produceState<String?>(null, mesh, me) {
+            while (true) {
+                value = mesh?.identity?.myQr()?.url()
+                delay(if (value == null) 1_000 else 60_000)
+            }
+        }
         val wipe = wipe@{
             val wiped = mesh ?: return@wipe
             scope.launch(start = CoroutineStart.UNDISPATCHED) {
@@ -247,6 +300,7 @@ fun App(storage: Storage? = null, startRadio: StartRadio? = null) {
                     mesh = null
                     erasing = true
                     tab = Tab.Nearby
+                    verifying = false
                 }
                 erasing = false
             }
@@ -256,12 +310,31 @@ fun App(storage: Storage? = null, startRadio: StartRadio? = null) {
             ErasingScreen()
             return@MaterialTheme
         }
+        val running = mesh
+        if (verifying && running != null && me != null) {
+            val leave = {
+                verifying = false
+                running.verifyResult = null
+            }
+            NavigationBackHandler(rememberNavigationEventState(NavigationEventInfo.None), onBackCompleted = leave)
+            Box {
+                VerifyScreen(
+                    code, nickname, shortCode(me.identity.peerId.hex), scanning, running.verifyResult, scanQr,
+                    onTab = { scanning = it },
+                    onScanned = running::scanned,
+                    onTryAgain = { running.verifyResult = null },
+                    onBack = leave,
+                    logo = { PanicLogo(holding, { holding = it }, wipe) },
+                )
+                if (holding) HoldHint(Modifier.align(Alignment.TopCenter).statusBarsPadding())
+            }
+            return@MaterialTheme
+        }
         Scaffold(
             topBar = { TopBar(tab, state?.peerCount ?: 0, holding, { holding = it }, wipe) },
             bottomBar = { BottomBar(tab) { tab = it } },
         ) { padding ->
             Box(Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding).imePadding()) {
-                val running = mesh
                 if (running != null && me != null && state != null) {
                     when (tab) {
                         Tab.Nearby -> NearbyScreen(
@@ -270,8 +343,8 @@ fun App(storage: Storage? = null, startRadio: StartRadio? = null) {
                             onDismissKeepOpen = { running.feed.keepOpenHint(false) },
                             onSend = { running.feed.post(running.core, nickname, it) },
                         )
-                        Tab.People -> PeopleScreen(state.peers)
-                        Tab.Settings -> SettingsScreen(nickname, onPanicWipe = wipe) { new ->
+                        Tab.People -> PeopleScreen(state.peers, running.verified)
+                        Tab.Settings -> SettingsScreen(nickname, onVerify = { verifying = true }, onPanicWipe = wipe) { new ->
                             nickname = new
                             val store = running.store ?: return@SettingsScreen
                             scope.launch(Dispatchers.Default) { saveMe(store, Me(me.identity, new)) }
@@ -361,7 +434,7 @@ private fun TopBar(tab: Tab, peerCount: Int, holding: Boolean, onHoldingChange: 
 
 /** The logo. Held for 2 s, a red ring fills around it and Panic Wipe runs; letting go early cancels. */
 @Composable
-private fun PanicLogo(holding: Boolean, onHoldingChange: (Boolean) -> Unit, onWipe: () -> Unit) {
+internal fun PanicLogo(holding: Boolean, onHoldingChange: (Boolean) -> Unit, onWipe: () -> Unit) {
     val progress = remember { Animatable(0f) }
     val setHolding by rememberUpdatedState(onHoldingChange)
     LaunchedEffect(holding) {

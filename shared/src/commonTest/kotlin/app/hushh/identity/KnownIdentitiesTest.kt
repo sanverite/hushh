@@ -72,5 +72,5 @@ class KnownIdentitiesTest {
 }
 
 /** The same Noise key with a fresh signing key: what a forger announcing someone else's Peer ID would send. */
-private fun Identity.Companion.forgedWith(noisePrivateKey: ByteArray) =
+fun Identity.Companion.forgedWith(noisePrivateKey: ByteArray) =
     Identity.fromKeys(noisePrivateKey, Identity.generate().signingSecretKey())

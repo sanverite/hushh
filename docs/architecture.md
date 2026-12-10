@@ -276,7 +276,7 @@ Interface to the rest of the app:
 |---|---|---|
 | Mesh | `sign(packet bytes)`, `verify(signature, bytes, signing key)` | valid or not |
 | Messaging | encrypt to fingerprint; seal for Group; create Group, add or remove member, leave | Noise or Group packet bytes for the Mesh, or "not ready" |
-| Messaging | decrypt packet received for this phone; open Group message | plaintext and the verified sender fingerprint, or dropped |
+| Messaging | decrypt packet received for this phone; open Group message | plaintext and the verified sender fingerprint, or dropped; verification challenges and responses are handled inside Identity and never returned |
 | Messaging, UI | start QR verification; my QR code | **session ready / failed**, **Identity verified**, **Group invite pending**, **Group state changed** |
 
 | Path | Delivery | How |
@@ -285,7 +285,7 @@ Interface to the rest of the app:
 | Direct Message plaintext waiting for a session | Not held by Identity | Messaging's outbox resends on **session ready**, so retries live in one place (ADR-0005) |
 | Group invite and key update | At-least-once, end to end | Noise-encrypted to each member and carried by Messaging's outbox, so a member who is away gets the key when back in range. Duplicates are dropped by (group ID, epoch). A rotation costs one packet per remaining member, ≤ 63 |
 | Group message | Best effort, repaired by catch-up | Sealed with the current epoch key, signed inside by the sender, flooded by the Mesh |
-| QR verification | Request-response over Noise | Scan a QR (valid signature, timestamp ± 5 min) → `verifyChallenge` with a fresh nonce → Verified only on a `verifyResponse` signed by the QR's Ed25519 key. hushh always answers bitchat's challenges |
+| QR verification | Request-response over Noise | Scan a QR (valid signature, timestamp ± 5 min) → `verifyChallenge` with a fresh nonce → Verified only on a `verifyResponse` signed by the QR's Ed25519 key, else failed; no answer in 20 s fails. A QR whose Ed25519 key differs from the one pinned for its fingerprint fails and clears Verified. hushh always answers bitchat's challenges |
 
 - **Signing** (NFR-4, NFR-1, FR-5): every packet hushh originates is Ed25519-signed: announce, Nearby post, leave, Noise handshake and transport, Group message. bitchat drops unsigned Nearby posts from known Peers, and the Mesh's Relay rule checks signatures when the sender is known. The signature never covers TTL, so the packet ID stays stable across Relays. bitchat sends Noise handshake and transport packets unsigned, because Noise authenticates them, so the Mesh accepts a missing signature on those two types only; a signature that is present must still be valid.
 - **QR format** (FR-7, NFR-4): bitchat's `bitchat://verify?v=1&noise=…&sign=…&nick=…&ts=…&nonce=…&sig=…`, with no `npub`, so each app scans the other's code. Verified is stored with the fingerprint and the pinned signing key, and is cleared if either one ever changes.

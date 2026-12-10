@@ -10,7 +10,7 @@ import platform.Foundation.NSUserDomainMask
 fun MainViewController() = ComposeUIViewController {
     // Application Support is kept across launches and removed on uninstall; the Keychain is not (FR-10).
     val support = NSSearchPathForDirectoriesInDomains(NSApplicationSupportDirectory, NSUserDomainMask, true).first() as String
-    App(Storage(IosKeychain(), "$support/hushh/store")) { core, feed ->
+    App(Storage(IosKeychain(), "$support/hushh/store"), scanQr = { modifier, onScanned -> IosQrScanner(modifier, onScanned) }) { core, feed ->
         // An NSObject can't implement a Kotlin interface, so the adapter is wrapped.
         val radio = IosRadio(core, feed).also { it.begin() }
         object : Radio {

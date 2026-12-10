@@ -4,10 +4,12 @@ import app.hushh.mesh.LocalPeer
 import app.hushh.mesh.MeshEvent
 import app.hushh.mesh.Packet
 import app.hushh.mesh.PeerId
+import app.hushh.mesh.toHex
 import app.hushh.store.SealedStore
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.Json
+import kotlin.random.Random
 
 /**
  * The Identity module (ADR-0005): the only owner of keys and the only code that signs. Runs on the
@@ -21,6 +23,9 @@ import kotlinx.serialization.json.Json
  * handshake messages through [send] (the Mesh's send to Peer) and reports [IdentityEvent]s. It never
  * holds plaintext waiting for a session: Messaging's outbox resends after session ready. Time
  * arrives only through [tick].
+ *
+ * QR verification (FR-7) runs as bitchat: a scanned code starts a challenge over Noise, and the
+ * person is Verified only on a response signed by the code's key. It always answers challenges.
  */
 class IdentityCore(
     private val send: (to: PeerId, type: Int, payload: ByteArray) -> Unit = { _, _, _ -> },
@@ -47,7 +52,7 @@ class IdentityCore(
         self = LocalPeer(me.nickname, me.identity.noisePublicKey, me.identity.signingPublicKey)
         this.store = store
         for (record in store?.loadAll()?.get(PEOPLE)?.let(::decodePeople).orEmpty()) {
-            val identity = KnownIdentity(record.noisePublicKey, record.signingPublicKey, record.nickname)
+            val identity = KnownIdentity(record.noisePublicKey, record.signingPublicKey, record.nickname, record.verified)
             known[identity.fingerprint] = identity
             kept += identity.fingerprint
         }
@@ -70,6 +75,11 @@ class IdentityCore(
     /** [target] is who we meant to reach, when known: told of failure, and the only static key accepted. */
     private class Handshake(val noise: NoiseHandshake, val initiator: Boolean, val startedAt: Long, val target: Fingerprint?)
 
+    /** Scanned codes waiting for a response: the code, our nonce, and whether the challenge went out. */
+    private class PendingVerification(val qr: VerificationQr, val nonce: ByteArray, val startedAt: Long, var sent: Boolean)
+
+    private val verifications = mutableMapOf<Fingerprint, PendingVerification>()
+
     /** Advances time: handshakes with no answer fail, 10 s as initiator and 20 s as responder. */
     fun tick(now: Long) {
         this.now = now
@@ -78,6 +88,11 @@ class IdentityCore(
             if (now - handshake.startedAt < timeout) continue
             handshakes.remove(peer)
             if (handshake.initiator) handshake.target?.let { events(IdentityEvent.SessionFailed(it)) }
+        }
+        for ((fingerprint, pending) in verifications.toList()) {
+            if (now - pending.startedAt < VERIFY_TIMEOUT) continue
+            verifications.remove(fingerprint)
+            events(IdentityEvent.VerificationFailed(fingerprint))
         }
     }
 
@@ -89,7 +104,7 @@ class IdentityCore(
         // A pinned signing key is never overwritten.
         if (before != null && !before.signingPublicKey.contentEquals(heard.signingPublicKey)) return
         if (before?.nickname == heard.nickname) return
-        known[heard.fingerprint] = heard
+        known[heard.fingerprint] = KnownIdentity(heard.noisePublicKey, heard.signingPublicKey, heard.nickname, before?.verified == true)
         if (heard.fingerprint in kept) save()
     }
 
@@ -100,6 +115,82 @@ class IdentityCore(
     fun keep(fingerprint: Fingerprint, keep: Boolean) {
         if (fingerprint !in known) return
         if (if (keep) kept.add(fingerprint) else kept.remove(fingerprint)) save()
+    }
+
+    fun isVerified(fingerprint: Fingerprint) = known[fingerprint]?.verified == true
+
+    /**
+     * The Peer IDs of Verified Identities, for the badge next to Peers on screen. A Peer ID is safe
+     * here: the Mesh accepts an announce only if its Peer ID is the hash of its Noise key.
+     */
+    fun verifiedPeerIds(): Set<PeerId> = known.values.filter { it.verified }.map { it.fingerprint.peerId }.toSet()
+
+    /** This phone's verification code, made now; null while locked. */
+    fun myQr(): VerificationQr? = me?.let { VerificationQr.signed(it.identity, it.nickname, now) }
+
+    /**
+     * Starts verifying the person whose code was scanned: sends a challenge once a session is ready,
+     * then reports **verified** or **verification failed**. A code whose signing key isn't the one
+     * pinned for its fingerprint is invalid and clears Verified, since the keys changed.
+     */
+    fun startVerification(scanned: String): QrCheck {
+        val me = me ?: return QrCheck.Invalid
+        val qr = VerificationQr.parse(scanned) ?: return QrCheck.Invalid
+        val check = qr.check(now)
+        if (check != QrCheck.Valid) return check
+        val noiseKey = hexBytes(qr.noiseKeyHex)?.takeIf { it.size == 32 } ?: return QrCheck.Invalid
+        val signKey = hexBytes(qr.signKeyHex) ?: return QrCheck.Invalid
+        val fingerprint = Fingerprint.of(noiseKey)
+        if (noiseKey.contentEquals(me.identity.noisePublicKey)) return QrCheck.Invalid
+        val pinned = known[fingerprint]
+        if (pinned != null && !pinned.signingPublicKey.contentEquals(signKey)) {
+            if (pinned.verified) setVerified(pinned, false)
+            return QrCheck.Invalid
+        }
+        val pending = PendingVerification(qr, Random.nextBytes(16), now, sent = false)
+        verifications[fingerprint] = pending
+        sendChallenge(fingerprint, pending)
+        return QrCheck.Valid
+    }
+
+    private fun sendChallenge(fingerprint: Fingerprint, pending: PendingVerification) {
+        pending.sent = sendPayload(fingerprint, Verify.challenge(pending.qr.noiseKeyHex, pending.nonce))
+    }
+
+    /** Sends a Noise payload now if a session is ready, else starts one and returns false. */
+    private fun sendPayload(to: Fingerprint, payload: ByteArray): Boolean {
+        val bytes = encrypt(to, payload) ?: return false
+        send(to.peerId, Packet.TYPE_NOISE_ENCRYPTED, bytes)
+        return true
+    }
+
+    /** A challenge for this phone's key gets a signed response; a response to our challenge may verify its sender. */
+    private fun receiveVerification(from: Fingerprint, payload: ByteArray) {
+        val me = me ?: return
+        Verify.parseChallenge(payload)?.let { (noiseKeyHex, nonce) ->
+            if (noiseKeyHex.lowercase() != me.identity.noisePublicKey.toHex()) return
+            val signature = me.identity.sign(Verify.responseMessage(noiseKeyHex, nonce))
+            sendPayload(from, Verify.response(noiseKeyHex, nonce, signature))
+            return
+        }
+        val (noiseKeyHex, nonce, signature) = Verify.parseResponse(payload) ?: return
+        val pending = verifications[from] ?: return
+        if (noiseKeyHex.lowercase() != pending.qr.noiseKeyHex.lowercase() || !nonce.contentEquals(pending.nonce)) return
+        verifications.remove(from)
+        val signKey = hexBytes(pending.qr.signKeyHex)!!
+        if (!Identity.verify(signature, Verify.responseMessage(noiseKeyHex, nonce), signKey)) {
+            events(IdentityEvent.VerificationFailed(from))
+            return
+        }
+        setVerified(known[from] ?: KnownIdentity(hexBytes(pending.qr.noiseKeyHex)!!, signKey, pending.qr.nickname), true)
+        events(IdentityEvent.Verified(from))
+    }
+
+    /** Verified is stored with the keys; a Verified Identity is always kept. */
+    private fun setVerified(identity: KnownIdentity, verified: Boolean) {
+        known[identity.fingerprint] = KnownIdentity(identity.noisePublicKey, identity.signingPublicKey, identity.nickname, verified)
+        if (verified) kept += identity.fingerprint
+        if (identity.fingerprint in kept) save()
     }
 
     /** For the Mesh: the signing key pinned for a Noise key, if this Identity is known. */
@@ -123,7 +214,8 @@ class IdentityCore(
      * Opens a Noise transport message received for this phone: the plaintext and its sender's
      * verified fingerprint, or null. With no session it starts a handshake. A message that fails to
      * open is dropped and the session kept, as bitchat: bitchat sends Noise packets unsigned, so
-     * anyone could otherwise end a session with one forged packet.
+     * anyone could otherwise end a session with one forged packet. Verification payloads are
+     * handled here and never returned.
      */
     fun decrypt(packet: Packet): Decrypted? {
         if (me == null || packet.type != Packet.TYPE_NOISE_ENCRYPTED) return null
@@ -134,11 +226,17 @@ class IdentityCore(
             return null
         }
         if (!allowed(messageTimes, peer, MESSAGE_WINDOW, MESSAGES_PER_PEER, MESSAGES_IN_ALL)) return null
-        return try {
-            Decrypted(session.remote, session.transport.decrypt(packet.payload))
+        val plaintext = try {
+            session.transport.decrypt(packet.payload)
         } catch (e: Exception) {
-            null
+            return null
         }
+        val type = plaintext.firstOrNull()?.toInt()
+        if (type == Verify.CHALLENGE || type == Verify.RESPONSE) {
+            receiveVerification(session.remote, plaintext)
+            return null
+        }
+        return Decrypted(session.remote, plaintext)
     }
 
     private fun startHandshake(peer: PeerId, target: Fingerprint?) {
@@ -187,6 +285,7 @@ class IdentityCore(
         handshakes.remove(peer)
         sessions[peer] = Session(handshake.noise.split(), remote, now)
         events(IdentityEvent.SessionReady(remote))
+        verifications[remote]?.takeIf { !it.sent }?.let { sendChallenge(remote, it) }
     }
 
     private fun fail(peer: PeerId, handshake: Handshake) {
@@ -208,7 +307,7 @@ class IdentityCore(
     fun verify(signature: ByteArray, data: ByteArray, signingKey: ByteArray) = Identity.verify(signature, data, signingKey)
 
     private fun save() {
-        val records = kept.mapNotNull { known[it] }.map { PeopleRecord(it.noisePublicKey, it.signingPublicKey, it.nickname) }
+        val records = kept.mapNotNull { known[it] }.map { PeopleRecord(it.noisePublicKey, it.signingPublicKey, it.nickname, it.verified) }
         store?.put(PEOPLE, Json.encodeToString(ListSerializer(PeopleRecord.serializer()), records).encodeToByteArray())
     }
 
@@ -232,6 +331,7 @@ class IdentityCore(
         const val MESSAGE_WINDOW = 1_000L
         const val MESSAGES_PER_PEER = 100
         const val MESSAGES_IN_ALL = 500
+        const val VERIFY_TIMEOUT = 20_000L
     }
 }
 
@@ -242,15 +342,21 @@ sealed interface IdentityEvent {
 
     /** No session with [fingerprint] for now; the outbox tries again later. */
     data class SessionFailed(val fingerprint: Fingerprint) : IdentityEvent
+
+    /** The person whose code was scanned proved they hold its keys. */
+    data class Verified(val fingerprint: Fingerprint) : IdentityEvent
+
+    /** A scanned code's person answered wrongly, or not within 20 s. */
+    data class VerificationFailed(val fingerprint: Fingerprint) : IdentityEvent
 }
 
 /** A Noise message opened: its plaintext and the fingerprint the session proved it came from. */
 class Decrypted(val from: Fingerprint, val plaintext: ByteArray)
 
-/** Another Identity this phone knows: its keys, with the signing key pinned, and the last Nickname it announced. */
-class KnownIdentity(val noisePublicKey: ByteArray, val signingPublicKey: ByteArray, val nickname: String) {
+/** Another Identity this phone knows: its keys, with the signing key pinned, the last Nickname it announced, and whether it is Verified. */
+class KnownIdentity(val noisePublicKey: ByteArray, val signingPublicKey: ByteArray, val nickname: String, val verified: Boolean = false) {
     val fingerprint = Fingerprint.of(noisePublicKey)
 }
 
 @Serializable
-private class PeopleRecord(val noisePublicKey: ByteArray, val signingPublicKey: ByteArray, val nickname: String)
+private class PeopleRecord(val noisePublicKey: ByteArray, val signingPublicKey: ByteArray, val nickname: String, val verified: Boolean = false)
