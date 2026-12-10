@@ -17,6 +17,7 @@ import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -37,7 +38,11 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
+import app.hushh.messaging.AutoDelete
 import hushh.shared.generated.resources.Res
+import hushh.shared.generated.resources.auto_delete_day
+import hushh.shared.generated.resources.auto_delete_hour
+import hushh.shared.generated.resources.auto_delete_week
 import hushh.shared.generated.resources.panic_confirm_body
 import hushh.shared.generated.resources.panic_confirm_cancel
 import hushh.shared.generated.resources.panic_confirm_erase
@@ -45,17 +50,26 @@ import hushh.shared.generated.resources.panic_confirm_title
 import hushh.shared.generated.resources.settings_panic_wipe
 import hushh.shared.generated.resources.settings_panic_wipe_body
 import hushh.shared.generated.resources.settings_panic_wipe_tip
+import hushh.shared.generated.resources.settings_auto_delete
 import hushh.shared.generated.resources.settings_nickname
 import hushh.shared.generated.resources.settings_nickname_hint
 import hushh.shared.generated.resources.settings_verify
 import hushh.shared.generated.resources.settings_verify_body
 import org.jetbrains.compose.resources.stringResource
 
-/** A first Settings screen with the Nickname and Panic Wipe; the full screen comes in #73. */
+/** A first Settings screen with the Nickname, auto-delete and Panic Wipe; the full screen comes in #73. */
 @Composable
-fun SettingsScreen(nickname: String, onVerify: () -> Unit, onPanicWipe: () -> Unit, onNicknameChange: (String) -> Unit) {
+fun SettingsScreen(
+    nickname: String,
+    autoDelete: AutoDelete,
+    onAutoDelete: (AutoDelete) -> Unit,
+    onVerify: () -> Unit,
+    onPanicWipe: () -> Unit,
+    onNicknameChange: (String) -> Unit,
+) {
     var text by remember(nickname) { mutableStateOf(nickname) }
     var confirming by remember { mutableStateOf(false) }
+    var picking by remember { mutableStateOf(false) }
     val focus = LocalFocusManager.current
     fun save() {
         val trimmed = text.trim()
@@ -83,6 +97,14 @@ fun SettingsScreen(nickname: String, onVerify: () -> Unit, onPanicWipe: () -> Un
             }
             Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
         }
+        Row(
+            Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).clickable { picking = true }.padding(vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(stringResource(Res.string.settings_auto_delete), Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
+            Text(stringResource(autoDelete.label), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
         Spacer(Modifier.weight(1f))
         Button(
             onClick = { confirming = true },
@@ -96,6 +118,30 @@ fun SettingsScreen(nickname: String, onVerify: () -> Unit, onPanicWipe: () -> Un
         Text(stringResource(Res.string.settings_panic_wipe_body), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Spacer(Modifier.size(8.dp))
         Text(stringResource(Res.string.settings_panic_wipe_tip), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+    if (picking) {
+        AlertDialog(
+            onDismissRequest = { picking = false },
+            title = { Text(stringResource(Res.string.settings_auto_delete)) },
+            text = {
+                Column {
+                    for (period in AutoDelete.entries) {
+                        Row(
+                            Modifier.fillMaxWidth().clickable {
+                                picking = false
+                                onAutoDelete(period)
+                            }.padding(vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            RadioButton(selected = period == autoDelete, onClick = null)
+                            Spacer(Modifier.size(12.dp))
+                            Text(stringResource(period.label), style = MaterialTheme.typography.bodyLarge)
+                        }
+                    }
+                }
+            },
+            confirmButton = {},
+        )
     }
     if (confirming) {
         AlertDialog(
@@ -121,3 +167,11 @@ fun SettingsScreen(nickname: String, onVerify: () -> Unit, onPanicWipe: () -> Un
 
 /** An announce carries the Nickname in a one-byte-length TLV. */
 private const val MAX_NICKNAME_BYTES = 255
+
+/** "1 h", "24 h" or "7 days". */
+internal val AutoDelete.label
+    get() = when (this) {
+        AutoDelete.Hour -> Res.string.auto_delete_hour
+        AutoDelete.Day -> Res.string.auto_delete_day
+        AutoDelete.Week -> Res.string.auto_delete_week
+    }

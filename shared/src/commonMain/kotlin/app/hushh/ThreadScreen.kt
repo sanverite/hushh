@@ -44,6 +44,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.currentStateAsState
+import app.hushh.messaging.AutoDelete
 import app.hushh.messaging.DirectMessage
 import app.hushh.messaging.Person
 import app.hushh.messaging.Status
@@ -60,7 +61,6 @@ import hushh.shared.generated.resources.thread_more
 import hushh.shared.generated.resources.thread_nearby
 import hushh.shared.generated.resources.thread_not_sent
 import hushh.shared.generated.resources.thread_outbox_full
-import hushh.shared.generated.resources.thread_period_24h
 import hushh.shared.generated.resources.thread_unblock
 import hushh.shared.generated.resources.thread_unverified
 import hushh.shared.generated.resources.thread_unverified_banner
@@ -79,6 +79,7 @@ fun ThreadScreen(
     messages: List<DirectMessage>,
     outboxFull: Boolean,
     blocked: Boolean,
+    autoDelete: AutoDelete,
     onBack: () -> Unit,
     onFavourite: (Boolean) -> Unit,
     onBlock: (Boolean) -> Unit,
@@ -101,7 +102,7 @@ fun ThreadScreen(
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             if (!person.verified) item { WarningBanner(stringResource(Res.string.thread_unverified_banner), stringResource(Res.string.thread_verify), onVerify) }
-            item { LockNote() }
+            item { LockNote(autoDelete) }
             items(messages, key = { it.id }) { Bubble(it, person.nickname) }
         }
         if (blocked) {
@@ -191,10 +192,10 @@ internal fun WarningBanner(text: String, action: String, onAction: () -> Unit) {
 }
 
 @Composable
-internal fun LockNote() {
+internal fun LockNote(autoDelete: AutoDelete) {
     Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(8.dp), color = MaterialTheme.colorScheme.surfaceContainer) {
         Text(
-            "🔒  " + stringResource(Res.string.thread_lock, stringResource(Res.string.thread_period_24h)),
+            "🔒  " + stringResource(Res.string.thread_lock, stringResource(autoDelete.label)),
             Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,

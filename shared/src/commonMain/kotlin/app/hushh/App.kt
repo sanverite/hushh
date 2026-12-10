@@ -161,6 +161,9 @@ private class Mesh(val core: MeshCore, val identity: IdentityCore, val messaging
     /** Called for each new Direct or Group message; the App shows the notification while in the background. */
     var newMessage: () -> Unit = {}
 
+    /** Called when received messages were auto-deleted: the notification about them goes too. */
+    var messagesExpired: () -> Unit = {}
+
     fun scanned(text: String) {
         verifyResult = when (identity.startVerification(text)) {
             QrCheck.Valid -> VerifyResult.Checking
@@ -230,7 +233,11 @@ private suspend fun startMesh(startRadio: StartRadio?): Mesh = starting.withLock
         pinnedSigningKey = identity::pinnedSigningKey,
     )
     mesh = core
-    val built = Messaging(core, identity, newMessage = { holder?.newMessage?.invoke() }).also { messaging = it }
+    val built = Messaging(
+        core, identity,
+        newMessage = { holder?.newMessage?.invoke() },
+        messagesExpired = { holder?.messagesExpired?.invoke() },
+    ).also { messaging = it }
     radio = startRadio?.invoke(core, built)
     Mesh(core, identity, built, radio).also {
         holder = it
@@ -297,6 +304,7 @@ fun App(storage: Storage? = null, scanQr: ScanQr? = null, notifications: Notific
         LaunchedEffect(foreground) { if (foreground) notifications?.clear() }
         LaunchedEffect(mesh, foreground, newMessageText) {
             mesh?.newMessage = { if (!foreground) notifications?.show(newMessageText) }
+            mesh?.messagesExpired = { notifications?.clear() }
         }
         val scope = rememberCoroutineScope()
         // Time reaches the core only through tick, about every 100 ms (the core thread comes in #70).
@@ -420,6 +428,7 @@ fun App(storage: Storage? = null, scanQr: ScanQr? = null, notifications: Notific
                     openGroup != null -> GroupThreadScreen(
                         view(openGroup),
                         state.groupChats[group]?.messages.orEmpty(),
+                        state.autoDelete,
                         onBack = back,
                         onInfo = { groupInfo = true },
                         onSeen = { running.messaging.groupSeen(openGroup.id) },
@@ -428,6 +437,7 @@ fun App(storage: Storage? = null, scanQr: ScanQr? = null, notifications: Notific
                     invite != null -> GroupInviteScreen(
                         invite.name, invite.state.members.size,
                         from = running.messaging.person(invite.from).nickname.ifEmpty { invite.state.members.find { it.fingerprint == invite.from }?.nickname.orEmpty() },
+                        autoDelete = state.autoDelete,
                         onBack = back,
                         onJoin = { running.messaging.joinGroup(invite.groupId) },
                         onDecline = {
@@ -450,6 +460,7 @@ fun App(storage: Storage? = null, scanQr: ScanQr? = null, notifications: Notific
                     state.conversations[open]?.messages.orEmpty(),
                     running.messaging.outboxFull(open),
                     blocked = open in state.blocked,
+                    autoDelete = state.autoDelete,
                     onBack = { thread = null },
                     onFavourite = { running.messaging.setFavourite(open, it) },
                     onBlock = { running.messaging.setBlocked(open, it) },
@@ -488,7 +499,9 @@ fun App(storage: Storage? = null, scanQr: ScanQr? = null, notifications: Notific
                             onNewGroup = { picking = Picking.New },
                             onOpen = { thread = it.fingerprint.hex },
                         ) { person, favourite -> running.messaging.setFavourite(person.fingerprint, favourite) }
-                        Tab.Settings -> SettingsScreen(nickname, onVerify = { verifying = true }, onPanicWipe = wipe) { new ->
+                        Tab.Settings -> SettingsScreen(
+                            nickname, state.autoDelete, running.messaging::setAutoDelete, onVerify = { verifying = true }, onPanicWipe = wipe,
+                        ) { new ->
                             nickname = new
                             val store = running.store ?: return@SettingsScreen
                             scope.launch(Dispatchers.Default) { saveMe(store, Me(me.identity, new)) }

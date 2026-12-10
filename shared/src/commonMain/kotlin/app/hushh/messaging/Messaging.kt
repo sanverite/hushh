@@ -27,15 +27,23 @@ import kotlin.uuid.Uuid
  * The Messaging module (#35): what the screens show, built from the Mesh core's and Identity's
  * events, and what they send. Runs on the core thread with them; time comes only through [tick].
  * [newMessage] is called once for each new Direct or Group message, never for Nearby, for the
- * notification (FR-11).
+ * notification (FR-11); [messagesExpired] when received messages were auto-deleted, to clear it.
  */
-class Messaging(private val mesh: MeshCore, private val identity: IdentityCore, private val newMessage: () -> Unit = {}) {
+class Messaging(
+    private val mesh: MeshCore,
+    private val identity: IdentityCore,
+    private val newMessage: () -> Unit = {},
+    private val messagesExpired: () -> Unit = {},
+) {
     private val _state = MutableStateFlow(MessagingState())
     val state: StateFlow<MessagingState> = _state.asStateFlow()
 
     private var store: SealedStore? = null
     private var settings = Settings()
     private var now = 0L
+
+    /** When auto-delete last swept; null until the first tick, which sweeps at launch. */
+    private var sweptAt: Long? = null
 
     /** Every Nickname heard, so a post still shows its sender after the Peer is gone. */
     private val nicknames = mutableMapOf<PeerId, String>()
@@ -81,12 +89,15 @@ class Messaging(private val mesh: MeshCore, private val identity: IdentityCore, 
         }
         records[DELIVERIES]?.let { decode(ListSerializer(GroupDelivery.serializer()), it) }?.let { deliveries += it }
         refreshGroups()
-        _state.update { it.copy(nearbyNoticeSeen = settings.nearbyNoticeSeen, conversations = conversations.toMap(), blocked = blocks.toSet()) }
+        _state.update {
+            it.copy(nearbyNoticeSeen = settings.nearbyNoticeSeen, autoDelete = settings.autoDelete, conversations = conversations.toMap(), blocked = blocks.toSet())
+        }
         refreshPeople()
     }
 
     fun tick(now: Long) {
         this.now = now
+        if (sweptAt.let { it == null || now - it >= SWEEP_EVERY }) sweep()
         resend()
         if (_state.value.nearby.firstOrNull()?.let { now - it.receivedAt > NEARBY_FOR } == true) {
             _state.update { state -> state.copy(nearby = state.nearby.filter { now - it.receivedAt <= NEARBY_FOR }) }
@@ -238,7 +249,7 @@ class Messaging(private val mesh: MeshCore, private val identity: IdentityCore, 
         // A newer state replaces older entries, and someone removed gets none.
         deliveries.removeAll { it.group == id }
         for (member in group.members.map { it.fingerprint }.filter { it != mine }) {
-            deliveries += GroupDelivery(id, member.hex, group.epoch, invite = member in invited)
+            deliveries += GroupDelivery(id, member.hex, group.epoch, invite = member in invited, queuedAt = now)
         }
         saveDeliveries()
     }
@@ -291,7 +302,9 @@ class Messaging(private val mesh: MeshCore, private val identity: IdentityCore, 
     fun outboxFull(to: Fingerprint): Boolean =
         pending(to).size >= MAX_UNSENT_PER_RECIPIENT || conversations.keys.sumOf { pending(it).size } >= MAX_UNSENT
 
-    private fun pending(to: Fingerprint) = conversations[to]?.messages?.filter { it.outgoing && it.status == Status.Pending }.orEmpty()
+    /** Messages to [to] still to send; one past its auto-delete time never goes, even between sweeps. */
+    private fun pending(to: Fingerprint) = conversations[to]?.messages
+        ?.filter { it.outgoing && it.status == Status.Pending && now - it.sentAt < settings.autoDelete.millis }.orEmpty()
 
     private fun reachable(fingerprint: Fingerprint) = _state.value.peers.any { it.id == fingerprint.peerId }
 
@@ -452,6 +465,49 @@ class Messaging(private val mesh: MeshCore, private val identity: IdentityCore, 
         _state.update { it.copy(keepOpenHint = show) }
     }
 
+    /**
+     * How long messages are kept (FR-9). Each message's expiry is its sent or received time plus the
+     * period, so a change applies to every stored message, at once.
+     */
+    fun setAutoDelete(period: AutoDelete) {
+        settings = settings.copy(autoDelete = period)
+        saveSettings()
+        _state.update { it.copy(autoDelete = period) }
+        sweep()
+    }
+
+    /**
+     * Drops expired messages, unsent ones included, so they are never sent, and expired Group
+     * outbox entries, and rewrites the records they were in. At launch and every 60 s.
+     */
+    private fun sweep() {
+        sweptAt = now
+        val keepFrom = now - settings.autoDelete.millis
+        var expiredIncoming = false
+        for ((with, conversation) in conversations.toList()) {
+            val (expired, kept) = conversation.messages.partition { it.sentAt <= keepFrom }
+            if (expired.isEmpty()) continue
+            expired.forEach { attempts.remove(it.id) }
+            expiredIncoming = expiredIncoming || expired.any { !it.outgoing }
+            if (kept.isEmpty()) {
+                conversations.remove(with)
+                store?.let { it.delete(it.recordName(CONVERSATION, with.hex.encodeToByteArray())) }
+                keepIdentity(with)
+            } else {
+                save(with) { kept }
+            }
+        }
+        for ((id, chat) in groupChats.toList()) {
+            val (expired, kept) = chat.messages.partition { it.sentAt <= keepFrom }
+            if (expired.isEmpty()) continue
+            expiredIncoming = expiredIncoming || expired.any { it.from != null }
+            saveGroupChat(id, unread = chat.unread && kept.any { it.from != null }) { kept }
+        }
+        if (deliveries.removeAll { it.queuedAt <= keepFrom }) saveDeliveries()
+        _state.update { it.copy(conversations = conversations.toMap()) }
+        if (expiredIncoming) messagesExpired()
+    }
+
     /** "Got it" on the notice that Nearby is public: it never shows again. */
     fun nearbyNoticeSeen() {
         settings = settings.copy(nearbyNoticeSeen = true)
@@ -514,6 +570,7 @@ class Messaging(private val mesh: MeshCore, private val identity: IdentityCore, 
         private const val GROUP_CHAT = "group-chat"
         private const val DELIVERIES = "group-outbox"
         const val GROUP_MESSAGES_FOR = 6 * 60 * 60 * 1_000L
+        private const val SWEEP_EVERY = 60_000L
         const val MAX_UNSENT_PER_RECIPIENT = 100
         const val MAX_UNSENT = 1_000
         private val RESEND_AFTER = listOf(5_000L, 10_000L, 20_000L, 30_000L)
@@ -537,6 +594,7 @@ data class MessagingState(
     val keepOpenHint: Boolean = false,
     /** Whether "Got it" was tapped on the notice that Nearby is public; null until the store is read. */
     val nearbyNoticeSeen: Boolean? = null,
+    val autoDelete: AutoDelete = AutoDelete.Day,
     val conversations: Map<Fingerprint, Conversation> = emptyMap(),
     val blocked: Set<Fingerprint> = emptySet(),
     /** The Groups this phone is in, and invites waiting for Join or Decline. */
@@ -609,12 +667,19 @@ data class GroupMessage(val id: String, val from: String?, val nickname: String,
     val tag get() = from?.let { "#" + it.take(4) }
 }
 
-/** An invite or key update, at [epoch], still to reach [member] of [group] (hex). */
+/** An invite or key update, at [epoch], still to reach [member] of [group] (hex); it expires with auto-delete from [queuedAt]. */
 @Serializable
-private data class GroupDelivery(val group: String, val member: String, val epoch: Long, val invite: Boolean)
+private data class GroupDelivery(val group: String, val member: String, val epoch: Long, val invite: Boolean, val queuedAt: Long)
+
+/** How long messages are kept: 24 h unless changed in Settings (FR-9). */
+enum class AutoDelete(val millis: Long) {
+    Hour(60 * 60 * 1_000L),
+    Day(24 * 60 * 60 * 1_000L),
+    Week(7 * 24 * 60 * 60 * 1_000L),
+}
 
 @Serializable
 private class FavouriteRecord(val fingerprint: String, val addedAt: Long)
 
 @Serializable
-private data class Settings(val nearbyNoticeSeen: Boolean = false)
+private data class Settings(val nearbyNoticeSeen: Boolean = false, val autoDelete: AutoDelete = AutoDelete.Day)

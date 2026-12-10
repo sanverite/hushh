@@ -38,7 +38,6 @@
     <string name="thread_unverified_banner">Not verified — meet in person and scan their code to be sure it\'s them.</string>
     <string name="thread_verify">Verify</string>
     <string name="thread_lock">Messages are end-to-end encrypted and auto-delete after %1$s</string>
-    <string name="thread_period_24h">24 h</string>
     <string name="thread_composer_hint">Message %1$s…</string>
     <string name="thread_will_send">Will send when they\'re nearby</string>
     <string name="thread_not_sent">Not sent</string>
@@ -68,6 +67,10 @@
     <string name="group_create">Create Group</string>
     <string name="thread_outbox_full">Too many unsent messages</string>
     <string name="settings_nickname">Nickname</string>
+    <string name="settings_auto_delete">Auto-delete messages after</string>
+    <string name="auto_delete_hour">1 h</string>
+    <string name="auto_delete_day">24 h</string>
+    <string name="auto_delete_week">7 days</string>
     <string name="settings_nickname_hint">Shown next to your messages. Not unique, and anyone can pick the same.</string>
     <string name="settings_panic_wipe">Panic Wipe</string>
     <string name="settings_panic_wipe_body">Erases all messages, your identity, favourites and settings. Cannot be undone.</string>

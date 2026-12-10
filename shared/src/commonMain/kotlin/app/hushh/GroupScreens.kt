@@ -52,6 +52,7 @@ import androidx.lifecycle.compose.currentStateAsState
 import app.hushh.identity.Fingerprint
 import app.hushh.identity.Group
 import app.hushh.identity.GroupWire
+import app.hushh.messaging.AutoDelete
 import app.hushh.messaging.GroupMessage
 import app.hushh.messaging.Messaging
 import app.hushh.messaging.Person
@@ -105,7 +106,7 @@ private fun BackHeader(title: String, subtitle: String? = null, onBack: () -> Un
 
 /** A Group conversation: sender Nickname and tag on each message, and only this phone's own sent ✓. */
 @Composable
-fun GroupThreadScreen(view: GroupView, messages: List<GroupMessage>, onBack: () -> Unit, onInfo: () -> Unit, onSeen: () -> Unit, onSend: (String) -> Unit) {
+fun GroupThreadScreen(view: GroupView, messages: List<GroupMessage>, autoDelete: AutoDelete, onBack: () -> Unit, onInfo: () -> Unit, onSeen: () -> Unit, onSend: (String) -> Unit) {
     val lifecycle by LocalLifecycleOwner.current.lifecycle.currentStateAsState()
     val foreground = lifecycle.isAtLeast(Lifecycle.State.RESUMED)
     LaunchedEffect(foreground, messages.size) { if (foreground) onSeen() }
@@ -124,7 +125,7 @@ fun GroupThreadScreen(view: GroupView, messages: List<GroupMessage>, onBack: () 
             if (others.any { !it.verified }) {
                 item { WarningBanner(stringResource(Res.string.group_not_all_verified), stringResource(Res.string.group_see_who), onInfo) }
             }
-            item { LockNote() }
+            item { LockNote(autoDelete) }
             items(messages, key = { it.id }) { GroupBubble(it) }
         }
         Composer(onSend, hint = stringResource(Res.string.thread_composer_hint, view.group.name))
@@ -161,10 +162,10 @@ private fun GroupBubble(message: GroupMessage) {
 
 /** An invite: Join or Decline. Declining sends nothing. */
 @Composable
-fun GroupInviteScreen(name: String, members: Int, from: String, onBack: () -> Unit, onJoin: () -> Unit, onDecline: () -> Unit) {
+fun GroupInviteScreen(name: String, members: Int, from: String, autoDelete: AutoDelete, onBack: () -> Unit, onJoin: () -> Unit, onDecline: () -> Unit) {
     Column(Modifier.fillMaxSize().statusBarsPadding()) {
         BackHeader(name, stringResource(Res.string.group_members, members), onBack)
-        Box(Modifier.padding(16.dp)) { LockNote() }
+        Box(Modifier.padding(16.dp)) { LockNote(autoDelete) }
         Spacer(Modifier.weight(1f))
         Surface(Modifier.fillMaxWidth().padding(16.dp), shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.surfaceContainer) {
             Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
