@@ -36,6 +36,8 @@ import kotlin.uuid.Uuid
 class IdentityCore(
     private val send: (to: PeerId, type: Int, payload: ByteArray) -> Unit = { _, _, _ -> },
     private val events: (IdentityEvent) -> Unit = {},
+    /** Messaging's "blocked?" check: invites and Group state from these are dropped silently. */
+    private val blocked: (Fingerprint) -> Boolean = { false },
 ) {
     var me: Me? = null
         private set
@@ -59,6 +61,7 @@ class IdentityCore(
         this.store = store
         val records = store?.loadAll().orEmpty()
         for ((name, bytes) in records) if (name.startsWith("$GROUP-")) decodeGroup(bytes)?.let { groups[it.id.toHex()] = it }
+        for (invite in records[INVITES]?.let(::decodeInvites).orEmpty()) invites[invite.groupId.toHex()] = invite
         for (record in records[PEOPLE]?.let(::decodePeople).orEmpty()) {
             val identity = KnownIdentity(record.noisePublicKey, record.signingPublicKey, record.nickname, record.verified)
             known[identity.fingerprint] = identity
@@ -93,6 +96,12 @@ class IdentityCore(
     private val groups = mutableMapOf<String, Group>()
     private val invites = mutableMapOf<String, GroupInvite>()
 
+    /** When this phone last asked for each Group's key, and last answered each member's request, by group ID. */
+    private val keySyncAsked = mutableMapOf<String, Long>()
+    private val keySyncAnswered = mutableMapOf<Pair<String, Fingerprint>, Long>()
+
+    private val mine get() = me?.let { Fingerprint.of(it.identity.noisePublicKey) }
+
     private val verifications = mutableMapOf<Fingerprint, PendingVerification>()
 
     /** Advances time: handshakes with no answer fail, 10 s as initiator and 20 s as responder. */
@@ -109,6 +118,7 @@ class IdentityCore(
             verifications.remove(fingerprint)
             events(IdentityEvent.VerificationFailed(fingerprint))
         }
+        keySyncAnswered.entries.removeAll { now - it.value >= KEY_SYNC_EVERY }
     }
 
     fun onMeshEvent(event: MeshEvent) {
@@ -197,7 +207,7 @@ class IdentityCore(
     fun createGroup(name: String, members: List<Fingerprint>): ByteArray? {
         val me = me ?: return null
         val trimmed = name.trim()
-        if (!validName(trimmed) || members.size !in 2 until GroupWire.MAX_MEMBERS) return null
+        if (!validName(trimmed) || members.size !in 2 until GroupWire.MAX_MEMBERS || groups.size >= MAX_GROUPS) return null
         val mine = Fingerprint.of(me.identity.noisePublicKey)
         val roster = listOf(GroupMember(mine, me.identity.signingPublicKey, me.nickname)) +
             members.distinct().filter { it != mine }.map { GroupMember(it, (known[it] ?: return null).signingPublicKey, known.getValue(it).nickname) }
@@ -209,15 +219,70 @@ class IdentityCore(
         return id
     }
 
-    /** Joins an invited Group: it shows, and its messages open, from now on. */
+    /** Joins an invited Group: it shows, and its messages open, from now on. At most 64 Groups. */
     fun joinGroup(groupId: ByteArray) {
+        if (groups.size >= MAX_GROUPS) return
         val invite = invites.remove(groupId.toHex()) ?: return
+        saveInvites()
         saveGroup(Group.of(invite.state))
     }
 
     /** Declines an invite: it is forgotten and nothing is sent. */
     fun declineGroup(groupId: ByteArray) {
-        invites.remove(groupId.toHex())
+        if (invites.remove(groupId.toHex()) != null) saveInvites()
+    }
+
+    /** Leaves a Group: forgotten at once, and nothing is sent, as bitchat. */
+    fun leaveGroup(groupId: ByteArray) {
+        dropGroup(groupId)
+    }
+
+    /** The creator adds a Known Identity: a new key at the next epoch, an invite to them, a key update to the rest. */
+    fun addMember(groupId: ByteArray, member: Fingerprint): Boolean {
+        val group = ownGroup(groupId) ?: return false
+        val identity = known[member] ?: return false
+        if (group.members.any { it.fingerprint == member } || group.members.size >= GroupWire.MAX_MEMBERS) return false
+        val state = rotate(group, group.members + GroupMember(member, identity.signingPublicKey, identity.nickname))
+        sendPayload(member, byteArrayOf(GROUP_INVITE.toByte()) + state.encode())
+        distribute(state, except = member)
+        return true
+    }
+
+    /**
+     * The creator removes a member: a new key at the next epoch for the rest. The removed member
+     * hears a state without them, signed over a zero key as bitchat does, so they drop the Group
+     * without learning the new key.
+     */
+    fun removeMember(groupId: ByteArray, member: Fingerprint): Boolean {
+        val me = me ?: return false
+        val group = ownGroup(groupId) ?: return false
+        if (member == group.creator || group.members.none { it.fingerprint == member }) return false
+        val state = rotate(group, group.members.filter { it.fingerprint != member })
+        distribute(state)
+        val notice = GroupState.signed(me.identity, group.id, group.name, ByteArray(GroupWire.KEY_SIZE), state.epoch, state.members, group.creator, group.admins)
+        sendPayload(member, byteArrayOf(GROUP_KEY_UPDATE.toByte()) + notice.encode())
+        return true
+    }
+
+    /** Only the creator changes a hushh Group (FR-14). */
+    private fun ownGroup(groupId: ByteArray) = groups[groupId.toHex()]?.takeIf { it.creator == mine }
+
+    private fun rotate(group: Group, members: List<GroupMember>): GroupState {
+        val state = GroupState.signed(me!!.identity, group.id, group.name, Random.nextBytes(GroupWire.KEY_SIZE), group.epoch + 1, members, group.creator, group.admins)
+        saveGroup(Group.of(state))
+        events(IdentityEvent.GroupStateChanged(group.id))
+        return state
+    }
+
+    private fun distribute(state: GroupState, except: Fingerprint? = null) {
+        val update = byteArrayOf(GROUP_KEY_UPDATE.toByte()) + state.encode()
+        for (member in state.members) if (member.fingerprint != mine && member.fingerprint != except) sendPayload(member.fingerprint, update)
+    }
+
+    private fun dropGroup(groupId: ByteArray) {
+        if (groups.remove(groupId.toHex()) == null) return
+        store?.delete(store!!.recordName(GROUP, groupId))
+        events(IdentityEvent.GroupStateChanged(groupId))
     }
 
     /** A Group message from this phone, sealed for the Mesh to broadcast as `0x25`; null if not a member. */
@@ -235,29 +300,107 @@ class IdentityCore(
     fun openGroupMessage(packet: Packet): GroupOpened? {
         val me = me ?: return null
         val envelope = GroupEnvelope.decode(packet.payload) ?: return null
-        val group = groups[envelope.groupId.toHex()]?.takeIf { it.epoch == envelope.epoch } ?: return null
+        val group = groups[envelope.groupId.toHex()] ?: return null
+        // A newer epoch means this phone missed a key update: ask an admin. An older one is dropped.
+        if (envelope.epoch > group.epoch) requestKeySync(group, envelope.epoch)
+        if (envelope.epoch != group.epoch) return null
         val message = envelope.open(group.key) ?: return null
         val member = group.members.firstOrNull { it.signingKey.contentEquals(message.senderSigningKey) } ?: return null
         if (member.signingKey.contentEquals(me.identity.signingPublicKey)) return null
         return GroupOpened(group.id, member.fingerprint, member.nickname, message.content, message.messageId, message.timestamp)
     }
 
+    /** A Group state from [from], in an invite or a key update; or, in a key update, a key-sync request. */
+    private fun receiveGroupPayload(from: Fingerprint, bytes: ByteArray, invite: Boolean) {
+        if (blocked(from)) return
+        if (!invite) KeySyncRequest.decode(bytes)?.let { return answerKeySync(from, it) }
+        val state = GroupState.decode(bytes)?.takeIf { it.signer == from && validName(it.name.trim()) } ?: return
+        val existing = groups[state.groupId.toHex()]
+        if (existing != null) applyState(existing, state) else if (invite) receiveInvite(state)
+    }
+
     /**
-     * An invite becomes pending if, as bitchat checks, the Noise peer [from] signed it, is its creator
-     * or a listed admin, and holds the key the roster pins for it, and this phone is on the roster.
+     * A new invite waits for Join if, as bitchat checks, its signer (the Noise peer) is its creator or
+     * a listed admin and holds the key the roster (and any pin) gives it, and this phone is on the
+     * roster. At most 16 wait; the oldest goes first.
      */
-    private fun receiveInvite(from: Fingerprint, bytes: ByteArray) {
-        val me = me ?: return
-        val state = GroupState.decode(bytes) ?: return
-        if (state.signer != from || (from != state.creator && from !in state.admins)) return
+    private fun receiveInvite(state: GroupState) {
+        val from = state.signer
+        if (from != state.creator && from !in state.admins) return
         val signer = state.members.firstOrNull { it.fingerprint == from } ?: return
         known[from]?.let { if (!it.signingPublicKey.contentEquals(signer.signingKey)) return }
-        if (!state.verify(signer.signingKey) || !validName(state.name.trim())) return
-        if (state.members.none { it.fingerprint == Fingerprint.of(me.identity.noisePublicKey) }) return
+        if (!state.verify(signer.signingKey) || state.members.none { it.fingerprint == mine }) return
         val id = state.groupId.toHex()
-        if (id in groups) return
+        invites.remove(id)
         invites[id] = GroupInvite(state.groupId, state.name.trim(), from, state)
+        while (invites.size > MAX_INVITES) invites.remove(invites.keys.first())
+        saveInvites()
         events(IdentityEvent.GroupInvitePending(state.groupId, state.name.trim(), from))
+    }
+
+    /**
+     * An update to a Group this phone is in (ADR-0008): accepted from any admin it stored, signed with
+     * the key it stored for them, naming the same creator, at no older an epoch. At the same epoch the
+     * lower key wins, as bitchat, so concurrent rotations agree. A roster without this phone removes it.
+     */
+    private fun applyState(group: Group, state: GroupState) {
+        val from = state.signer
+        if (from != group.creator && from !in group.admins) return
+        val stored = group.members.firstOrNull { it.fingerprint == from } ?: return
+        if (state.members.firstOrNull { it.fingerprint == from }?.signingKey?.contentEquals(stored.signingKey) != true) return
+        if (!state.verify(stored.signingKey) || state.creator != group.creator) return
+        val creatorKey = group.members.firstOrNull { it.fingerprint == group.creator }?.signingKey
+        val newCreatorKey = state.members.firstOrNull { it.fingerprint == group.creator }?.signingKey
+        if (creatorKey != null && newCreatorKey != null && !creatorKey.contentEquals(newCreatorKey)) return
+        if (state.epoch < group.epoch) return
+        if (state.epoch == group.epoch && state.key.contentEquals(group.key)) return
+        if (state.epoch == group.epoch && !precedes(state.key, group.key)) return
+        if (state.members.none { it.fingerprint == mine }) return dropGroup(group.id)
+        saveGroup(Group.of(state))
+        events(IdentityEvent.GroupStateChanged(group.id))
+    }
+
+    private fun precedes(a: ByteArray, b: ByteArray): Boolean {
+        for (i in a.indices) if (a[i] != b[i]) return (a[i].toInt() and 0xFF) < (b[i].toInt() and 0xFF)
+        return false
+    }
+
+    /** Asks every other admin for the current state, at most once a minute per Group. */
+    private fun requestKeySync(group: Group, observedEpoch: Long) {
+        val me = me ?: return
+        val id = group.id.toHex()
+        keySyncAsked[id]?.let { if (now - it < KEY_SYNC_EVERY) return }
+        keySyncAsked[id] = now
+        val request = byteArrayOf(GROUP_KEY_UPDATE.toByte()) + KeySyncRequest.signed(me.identity, group.id, group.epoch, observedEpoch, now).encode()
+        for (admin in (listOf(group.creator) + group.admins).distinct()) if (admin != mine) sendPayload(admin, request)
+    }
+
+    /** An admin sends the current state to a member who asked, signed by them, at most once a minute per member per Group. */
+    private fun answerKeySync(from: Fingerprint, request: KeySyncRequest) {
+        val me = me ?: return
+        val group = groups[request.groupId.toHex()] ?: return
+        val mine = mine ?: return
+        if (mine != group.creator && mine !in group.admins) return
+        val member = group.members.firstOrNull { it.fingerprint == from }
+        if (request.requester != from || member == null || !request.verify(member.signingKey) || group.epoch < request.currentEpoch) return
+        val asked = group.id.toHex() to from
+        keySyncAnswered[asked]?.let { if (now - it < KEY_SYNC_EVERY) return }
+        keySyncAnswered[asked] = now
+        val state = GroupState.signed(me.identity, group.id, group.name, group.key, group.epoch, group.members, group.creator, group.admins)
+        sendPayload(from, byteArrayOf(GROUP_KEY_UPDATE.toByte()) + state.encode())
+    }
+
+    private fun saveInvites() {
+        val records = invites.values.map { InviteRecord(it.from.hex, it.state.encode()) }
+        store?.put(INVITES, Json.encodeToString(ListSerializer(InviteRecord.serializer()), records).encodeToByteArray())
+    }
+
+    private fun decodeInvites(bytes: ByteArray): List<GroupInvite>? = try {
+        Json.decodeFromString(ListSerializer(InviteRecord.serializer()), bytes.decodeToString()).mapNotNull { record ->
+            GroupState.decode(record.state)?.let { GroupInvite(it.groupId, it.name.trim(), Fingerprint(record.from), it) }
+        }
+    } catch (e: Exception) {
+        null
     }
 
     private fun validName(name: String) = name.isNotEmpty() && name.length <= MAX_GROUP_NAME && name.encodeToByteArray().size <= MAX_GROUP_NAME_BYTES
@@ -344,8 +487,8 @@ class IdentityCore(
         }
         when (plaintext.firstOrNull()?.toInt()) {
             Verify.CHALLENGE, Verify.RESPONSE -> receiveVerification(session.remote, plaintext)
-            GROUP_INVITE -> receiveInvite(session.remote, plaintext.copyOfRange(1, plaintext.size))
-            GROUP_KEY_UPDATE -> {}
+            GROUP_INVITE, GROUP_KEY_UPDATE ->
+                receiveGroupPayload(session.remote, plaintext.copyOfRange(1, plaintext.size), invite = plaintext[0].toInt() == GROUP_INVITE)
             else -> return Decrypted(session.remote, plaintext)
         }
         return null
@@ -444,12 +587,16 @@ class IdentityCore(
         const val MESSAGES_PER_PEER = 100
         const val MESSAGES_IN_ALL = 500
         const val VERIFY_TIMEOUT = 20_000L
-        const val MAX_WAITING = 16
+        const val MAX_WAITING = 64
         const val GROUP = "group"
         const val GROUP_INVITE = 0x06
         const val GROUP_KEY_UPDATE = 0x07
         const val MAX_GROUP_NAME = 40
         const val MAX_GROUP_NAME_BYTES = 160
+        const val INVITES = "invites"
+        const val MAX_INVITES = 16
+        const val MAX_GROUPS = 64
+        const val KEY_SYNC_EVERY = 60_000L
     }
 }
 
@@ -469,6 +616,9 @@ sealed interface IdentityEvent {
 
     /** [from] invited this phone to a Group: shown for Join or Decline. */
     class GroupInvitePending(val groupId: ByteArray, val name: String, val from: Fingerprint) : IdentityEvent
+
+    /** A Group's roster, key or admins changed, or this phone left or was removed. */
+    class GroupStateChanged(val groupId: ByteArray) : IdentityEvent
 }
 
 /** A Group this phone is in, at its current epoch and key. */
@@ -510,6 +660,9 @@ private class GroupRecord(
     val epoch: Long,
     val key: ByteArray,
 )
+
+@Serializable
+private class InviteRecord(val from: String, val state: ByteArray)
 
 @Serializable
 private class MemberRecord(val fingerprint: String, val signingKey: ByteArray, val nickname: String)

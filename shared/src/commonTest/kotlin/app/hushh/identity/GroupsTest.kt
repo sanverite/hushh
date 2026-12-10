@@ -35,6 +35,9 @@ class GroupsTest {
         listOf(0 to 1, 1 to 2),
     )
 
+    /** Phones whose Noise messages are lost for now, as if out of range. */
+    private val deaf = mutableSetOf<TestPhone>()
+
     /** Runs the Mesh, opening Noise and Group messages as Messaging will. */
     private fun TestMesh.run(millis: Long = 3_000) {
         repeat((millis / 100).toInt()) {
@@ -42,7 +45,7 @@ class GroupsTest {
             for (phone in phones) {
                 val received = phone.events.filterIsInstance<MeshEvent.PacketReceived>().map { it.packet }
                 for (packet in received.drop(handled[phone] ?: 0)) when (packet.type) {
-                    Packet.TYPE_NOISE_ENCRYPTED -> phone.identityCore.decrypt(packet)
+                    Packet.TYPE_NOISE_ENCRYPTED -> if (phone !in deaf) phone.identityCore.decrypt(packet)
                     Packet.TYPE_GROUP_MESSAGE -> phone.identityCore.openGroupMessage(packet)?.let { opened.getOrPut(phone) { mutableListOf() } += it }
                 }
                 handled[phone] = received.size
@@ -164,5 +167,152 @@ class GroupsTest {
 
         mesh.post(ashaAgain, groupId, "still here")
         assertEquals(listOf("still here"), texts(bilalAgain))
+    }
+
+    // #60: membership changes, admins, key sync and limits.
+
+    private fun TestPhone.group(groupId: ByteArray) = identityCore.groups().firstOrNull { it.id.contentEquals(groupId) }
+
+    /** [from] sends [payload] to [to] over Noise, as another app (bitchat) would. */
+    private fun TestMesh.sendNoise(from: TestPhone, to: TestPhone, payload: ByteArray) {
+        if (from.identityCore.encrypt(to.fingerprint, byteArrayOf(0)) == null) run()
+        from.core.sendToPeer(to.self.peerId, Packet.TYPE_NOISE_ENCRYPTED, from.identityCore.encrypt(to.fingerprint, payload)!!)
+        run()
+    }
+
+    @Test
+    fun afterRemovalTheRemovedMemberCannotOpenLaterMessagesAndTheRestCan() = withSodium {
+        val mesh = mesh()
+        val (asha, bilal, chen) = mesh.phones
+        val groupId = mesh.formGroup()
+        assertTrue(asha.identityCore.removeMember(groupId, chen.fingerprint))
+        mesh.run()
+        assertEquals(2, bilal.group(groupId)!!.epoch)
+        assertNull(chen.group(groupId), "told it was removed")
+
+        mesh.post(asha, groupId, "after chen left")
+        assertEquals(listOf("after chen left"), texts(bilal))
+        assertTrue(texts(chen).isEmpty())
+    }
+
+    @Test
+    fun aMemberWhoMissedTheRotationRecoversTheKeyThroughKeySync() = withSodium {
+        val mesh = mesh()
+        val (asha, bilal, chen) = mesh.phones
+        val groupId = mesh.formGroup()
+        deaf += chen
+        assertTrue(asha.identityCore.removeMember(groupId, bilal.fingerprint))
+        mesh.run()
+        deaf.clear()
+        assertEquals(1, chen.group(groupId)!!.epoch, "missed it")
+
+        mesh.post(asha, groupId, "chen can't read this yet")
+        mesh.run()
+        assertEquals(2, chen.group(groupId)!!.epoch, "key sync brought the new key")
+        mesh.post(asha, groupId, "now chen can")
+        assertEquals(listOf("now chen can"), texts(chen))
+    }
+
+    /** A bitchat Group made by Xia with Yuki as co-admin, joined by Asha; Zed is a plain member. */
+    @Test
+    fun aStateFromAListedCoAdminIsAcceptedAndOneFromANonAdminOrAnotherCreatorIsNot() = withSodium {
+        val mesh = TestMesh(
+            listOf(TestPhone("asha"), TestPhone("xia"), TestPhone("yuki"), TestPhone("zed")),
+            listOf(0 to 1, 0 to 2, 0 to 3),
+        )
+        val (asha, xia, yuki, zed) = mesh.phones
+        val groupId = Random.nextBytes(16)
+        val roster = listOf(xia, yuki, asha, zed).map { GroupMember(it.fingerprint, it.identity.signingPublicKey, it.nickname) }
+        val admins = listOf(xia.fingerprint, yuki.fingerprint)
+        fun state(signer: TestPhone, epoch: Long, creator: Fingerprint = xia.fingerprint) =
+            GroupState.signed(signer.identity, groupId, "bitchat crew", Random.nextBytes(32), epoch, roster, creator, admins).encode()
+
+        mesh.sendNoise(xia, asha, byteArrayOf(0x06) + state(xia, 1))
+        asha.identityCore.joinGroup(groupId)
+        assertEquals(1, asha.group(groupId)!!.epoch)
+
+        mesh.sendNoise(yuki, asha, byteArrayOf(0x07) + state(yuki, 2))
+        assertEquals(2, asha.group(groupId)!!.epoch, "a co-admin's update")
+
+        mesh.sendNoise(zed, asha, byteArrayOf(0x07) + state(zed, 3))
+        assertEquals(2, asha.group(groupId)!!.epoch, "Zed is not an admin")
+
+        mesh.sendNoise(yuki, asha, byteArrayOf(0x07) + state(yuki, 3, creator = yuki.fingerprint))
+        assertEquals(2, asha.group(groupId)!!.epoch, "another creator")
+        assertEquals(xia.fingerprint, asha.group(groupId)!!.creator)
+    }
+
+    @Test
+    fun aMessageUnderAnOlderEpochIsDropped() = withSodium {
+        val mesh = mesh()
+        val (asha, bilal, chen) = mesh.phones
+        val groupId = mesh.formGroup()
+        val old = bilal.group(groupId)!!
+        asha.identityCore.removeMember(groupId, chen.fingerprint)
+        mesh.run()
+        val stale = GroupEnvelope.seal(bilal.identity, "bilal", groupId, old.epoch, old.key, "m-old", mesh.now, "from before")
+        assertNull(asha.identityCore.openGroupMessage(Packet(Packet.TYPE_GROUP_MESSAGE, bilal.identity.peerId.toBytes(), mesh.now, stale.encode())))
+    }
+
+    @Test
+    fun anAdminAnswersOneKeySyncRequestPerMemberPerMinute() = withSodium {
+        val mesh = mesh()
+        val (asha, bilal, _) = mesh.phones
+        val groupId = mesh.formGroup()
+        fun request() = byteArrayOf(0x07) + KeySyncRequest.signed(bilal.identity, groupId, 1, 2, mesh.now).encode()
+        val before = ownNoisePackets(asha)
+        mesh.sendNoise(bilal, asha, request())
+        mesh.sendNoise(bilal, asha, request())
+        assertEquals(1, ownNoisePackets(asha) - before)
+        mesh.run(60_000)
+        mesh.sendNoise(bilal, asha, request())
+        assertEquals(2, ownNoisePackets(asha) - before)
+    }
+
+    @Test
+    fun atMostSixteenInvitesWaitOldestDroppedAndTheySurviveARestart() = withSodium {
+        val mesh = mesh()
+        val (asha, bilal, chen) = mesh.phones
+        val ids = List(17) { assertNotNull(bilal.identityCore.createGroup("crew $it", listOf(asha.fingerprint, chen.fingerprint))) }
+        mesh.run()
+        assertEquals((1..16).map { "crew $it" }, asha.identityCore.pendingInvites().map { it.name })
+        val again = mesh.restart(0)
+        assertEquals((1..16).map { "crew $it" }, again.identityCore.pendingInvites().map { it.name })
+        again.identityCore.joinGroup(ids[16])
+        assertEquals(listOf("crew 16"), again.identityCore.groups().map { it.name })
+    }
+
+    @Test
+    fun atMostSixtyFourGroups() = withSodium {
+        val mesh = mesh()
+        val (asha, bilal, chen) = mesh.phones
+        repeat(64) { assertNotNull(asha.identityCore.createGroup("crew $it", listOf(bilal.fingerprint, chen.fingerprint))) }
+        assertNull(asha.identityCore.createGroup("one too many", listOf(bilal.fingerprint, chen.fingerprint)))
+    }
+
+    @Test
+    fun anInviteFromABlockedFingerprintNeverAppears() = withSodium {
+        val bilalKeys = Identity.generate()
+        val blocked = Fingerprint.of(bilalKeys.noisePublicKey)
+        val mesh = TestMesh(
+            listOf(TestPhone("asha", blocked = { it == blocked }), TestPhone("bilal", bilalKeys), TestPhone("chen")),
+            listOf(0 to 1, 1 to 2),
+        )
+        val (asha, bilal, chen) = mesh.phones
+        bilal.identityCore.createGroup("from bilal", listOf(asha.fingerprint, chen.fingerprint))
+        mesh.run()
+        assertTrue(invited(asha).isEmpty())
+        assertTrue(asha.identityCore.pendingInvites().isEmpty())
+        assertEquals(1, invited(chen).size)
+    }
+
+    @Test
+    fun anyoneCanLeave() = withSodium {
+        val mesh = mesh()
+        val (_, bilal, _) = mesh.phones
+        val groupId = mesh.formGroup()
+        bilal.identityCore.leaveGroup(groupId)
+        assertNull(bilal.group(groupId))
+        assertNull(mesh.restart(1).group(groupId))
     }
 }

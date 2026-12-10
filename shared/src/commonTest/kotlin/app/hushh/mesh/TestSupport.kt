@@ -1,6 +1,7 @@
 package app.hushh.mesh
 
 import app.hushh.identity.Identity
+import app.hushh.identity.Fingerprint
 import app.hushh.identity.IdentityCore
 import app.hushh.identity.IdentityEvent
 import app.hushh.identity.Me
@@ -32,10 +33,11 @@ class TestPhone(
     val identity: Identity = Identity.generate(),
     locked: Boolean = false,
     val store: SealedStore? = null,
+    blocked: (Fingerprint) -> Boolean = { false },
 ) {
     val self = LocalPeer(nickname, identity.noisePublicKey, identity.signingPublicKey)
     val identityEvents = mutableListOf<IdentityEvent>()
-    val identityCore = IdentityCore(send = { to, type, payload -> core.sendToPeer(to, type, payload) }, events = { identityEvents += it })
+    val identityCore = IdentityCore(send = { to, type, payload -> core.sendToPeer(to, type, payload) }, events = { identityEvents += it }, blocked = blocked)
     val feed = NearbyFeed()
     val events = mutableListOf<MeshEvent>()
     val sent = mutableListOf<RadioCommand>()
