@@ -76,7 +76,10 @@ class TestPhone(
         pinnedSigningKey = identityCore::pinnedSigningKey,
     )
 
-    val messaging: Messaging = Messaging(core, identityCore)
+    /** How many times Messaging asked for the "New message" notification. */
+    var newMessages = 0
+
+    val messaging: Messaging = Messaging(core, identityCore, newMessage = { newMessages++ })
 
     init {
         if (!locked) unlock()

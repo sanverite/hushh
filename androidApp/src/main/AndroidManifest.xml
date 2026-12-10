@@ -11,6 +11,8 @@
     <!-- Only to scan a verification code; never recorded. -->
     <uses-permission android:name="android.permission.CAMERA" />
     <uses-feature android:name="android.hardware.camera" android:required="false" />
+    <!-- The one "New message" notification. -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
     <!-- Nothing hushh stores may leave the phone in a backup (ADR-0006). -->
     <application

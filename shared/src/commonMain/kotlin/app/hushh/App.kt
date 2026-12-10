@@ -82,6 +82,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.currentStateAsState
 import app.hushh.mesh.MeshCore
 import app.hushh.messaging.Messaging
 import app.hushh.mesh.RadioCommand
@@ -91,6 +94,7 @@ import kotlin.time.Clock
 import hushh.shared.generated.resources.Res
 import hushh.shared.generated.resources.app_logo_letter
 import hushh.shared.generated.resources.nearby_count
+import hushh.shared.generated.resources.notification_new_message
 import hushh.shared.generated.resources.panic_erasing_body
 import hushh.shared.generated.resources.panic_erasing_title
 import hushh.shared.generated.resources.panic_hold_hint
@@ -128,6 +132,16 @@ private val LightColors = lightColorScheme(
 /** Where the app keeps its sealed store: the platform keystore and a folder. */
 class Storage(val keystore: Keystore, val dirPath: String)
 
+/**
+ * The one notification (FR-11): "New message", with no sender, text or count, for Direct and Group
+ * messages, never Nearby. Showing it again replaces it. One adapter per platform.
+ */
+interface Notifications {
+    fun show(text: String)
+
+    fun clear()
+}
+
 /** The Mesh core, the Identity and Messaging modules, and the radio. */
 private class Mesh(val core: MeshCore, val identity: IdentityCore, val messaging: Messaging, val radio: Radio?) {
     /** Where this phone's Identity was loaded from, once unlocked. */
@@ -138,6 +152,9 @@ private class Mesh(val core: MeshCore, val identity: IdentityCore, val messaging
 
     /** The last scan on the Verify screen, until it is left. */
     var verifyResult by mutableStateOf<VerifyResult?>(null)
+
+    /** Called for each new Direct or Group message; the App shows the notification while in the background. */
+    var newMessage: () -> Unit = {}
 
     fun scanned(text: String) {
         verifyResult = when (identity.startVerification(text)) {
@@ -208,7 +225,7 @@ private suspend fun startMesh(startRadio: StartRadio?): Mesh = starting.withLock
         pinnedSigningKey = identity::pinnedSigningKey,
     )
     mesh = core
-    val built = Messaging(core, identity).also { messaging = it }
+    val built = Messaging(core, identity, newMessage = { holder?.newMessage?.invoke() }).also { messaging = it }
     radio = startRadio?.invoke(core, built)
     Mesh(core, identity, built, radio).also {
         holder = it
@@ -260,7 +277,7 @@ private suspend fun openAndLoad(storage: Storage?): Pair<SealedStore?, Me> {
 }
 
 @Composable
-fun App(storage: Storage? = null, scanQr: ScanQr? = null, startRadio: StartRadio? = null) {
+fun App(storage: Storage? = null, scanQr: ScanQr? = null, notifications: Notifications? = null, startRadio: StartRadio? = null) {
     MaterialTheme(colorScheme = if (isSystemInDarkTheme()) DarkColors else LightColors) {
         var mesh by remember { mutableStateOf<Mesh?>(null) }
         var erasing by remember { mutableStateOf(false) }
@@ -268,6 +285,14 @@ fun App(storage: Storage? = null, scanQr: ScanQr? = null, startRadio: StartRadio
         LaunchedEffect(erasing) { if (!erasing) mesh = startMesh(startRadio) }
         LaunchedEffect(mesh) { mesh?.let { unlock(it, storage) } }
         val state = mesh?.messaging?.state?.collectAsState()?.value
+        // Notifies only in the background, and opening the app clears it.
+        val lifecycle by LocalLifecycleOwner.current.lifecycle.currentStateAsState()
+        val foreground = lifecycle.isAtLeast(Lifecycle.State.RESUMED)
+        val newMessageText = stringResource(Res.string.notification_new_message)
+        LaunchedEffect(foreground) { if (foreground) notifications?.clear() }
+        LaunchedEffect(mesh, foreground, newMessageText) {
+            mesh?.newMessage = { if (!foreground) notifications?.show(newMessageText) }
+        }
         val scope = rememberCoroutineScope()
         // Time reaches the core only through tick, about every 100 ms (the core thread comes in #70).
         LaunchedEffect(mesh) {

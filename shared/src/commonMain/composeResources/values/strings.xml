@@ -13,6 +13,7 @@
     <string name="nearby_bytes_left">%1$d left</string>
     <string name="nearby_notice">Nearby is public. Anyone around can read it, and your posts can be linked to you.</string>
     <string name="nearby_notice_got_it">Got it</string>
+    <string name="notification_new_message">New message</string>
     <string name="nearby_message_privately">Message privately</string>
     <string name="nearby_block">Block</string>
     <string name="thread_more">More</string>

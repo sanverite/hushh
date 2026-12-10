@@ -24,8 +24,10 @@ import kotlin.uuid.Uuid
 /**
  * The Messaging module (#35): what the screens show, built from the Mesh core's and Identity's
  * events, and what they send. Runs on the core thread with them; time comes only through [tick].
+ * [newMessage] is called once for each new Direct or Group message, never for Nearby, for the
+ * notification (FR-11).
  */
-class Messaging(private val mesh: MeshCore, private val identity: IdentityCore) {
+class Messaging(private val mesh: MeshCore, private val identity: IdentityCore, private val newMessage: () -> Unit = {}) {
     private val _state = MutableStateFlow(MessagingState())
     val state: StateFlow<MessagingState> = _state.asStateFlow()
 
@@ -193,7 +195,10 @@ class Messaging(private val mesh: MeshCore, private val identity: IdentityCore) 
                 if (!allowed(from)) return
                 val (id, text) = DirectPayload.parseMessage(body) ?: return
                 val known = conversations[from]?.messages?.any { it.id == id } == true
-                if (!known && !save(from) { it + DirectMessage(id, outgoing = false, text, now, Status.Delivered) }) return
+                if (!known) {
+                    if (!save(from) { it + DirectMessage(id, outgoing = false, text, now, Status.Delivered) }) return
+                    newMessage()
+                }
                 sendPayload(from, DirectPayload.receipt(DirectPayload.DELIVERED, id))
             }
             DirectPayload.DELIVERED, DirectPayload.READ -> {
