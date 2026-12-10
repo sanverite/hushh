@@ -98,7 +98,7 @@ private val LightColors = lightColorScheme(
     onSecondaryContainer = Color(0xFF0E8F7E),
 )
 
-/** Where the app keeps its sealed store: the platform keystore and a folder. Not wired on iOS until #51. */
+/** Where the app keeps its sealed store: the platform keystore and a folder. */
 class Storage(val keystore: Keystore, val dirPath: String)
 
 /** The Mesh core, the Nearby feed built from its events, and where this phone's Identity was loaded from. */

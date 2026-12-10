@@ -18,14 +18,19 @@ sealed interface Opened {
  *
  * With no key, any files left in [dir] can never be read again (an interrupted Panic Wipe, or a
  * lost key), so they are deleted before a new key is made: a new Identity is never written over them.
+ * With a key but no files, the key is a leftover (iOS keeps Keychain items across uninstalls), so
+ * every keystore item goes and the app starts as a fresh install (FR-10).
  */
 fun openStore(keystore: Keystore, dir: Path): Opened = when (val key = keystore.load()) {
-    is KeyResult.Present -> Opened.Ready(SealedStore(dir, key.key))
+    is KeyResult.Present -> if (SealedStore.isEmpty(dir)) startFresh(keystore, dir) else Opened.Ready(SealedStore(dir, key.key))
     KeyResult.Unavailable -> Opened.Locked
-    KeyResult.Absent -> {
-        SealedStore.deleteAll(dir)
-        Opened.Ready(SealedStore(dir, keystore.create()))
-    }
+    KeyResult.Absent -> startFresh(keystore, dir)
+}
+
+private fun startFresh(keystore: Keystore, dir: Path): Opened {
+    SealedStore.deleteAll(dir)
+    keystore.deleteAll()
+    return Opened.Ready(SealedStore(dir, keystore.create()))
 }
 
 /** This phone's Identity and Nickname, as they were saved. */

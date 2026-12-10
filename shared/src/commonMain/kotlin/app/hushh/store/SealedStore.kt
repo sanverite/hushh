@@ -72,6 +72,9 @@ class SealedStore(private val dir: Path, private val dataKey: ByteArray) {
 
         private fun read(path: Path): ByteArray = SystemFileSystem.source(path).buffered().use { it.readByteArray() }
 
+        /** Whether [dir] holds no files, or doesn't exist. */
+        fun isEmpty(dir: Path) = !SystemFileSystem.exists(dir) || SystemFileSystem.list(dir).isEmpty()
+
         /** Deletes every file in [dir]. */
         fun deleteAll(dir: Path) {
             if (!SystemFileSystem.exists(dir)) return

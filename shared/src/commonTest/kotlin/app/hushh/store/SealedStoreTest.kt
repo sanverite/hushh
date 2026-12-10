@@ -130,6 +130,21 @@ class SealedStoreTest {
     }
 
     @Test
+    fun aKeyLeftWithoutFilesIsReplacedAsOnAFreshInstall() = withSodium {
+        val keystore = KeyInMemory()
+        val old = loadOrCreateMe(ready(openStore(keystore, dir)))
+        val oldKey = (keystore.load() as KeyResult.Present).key
+        val deletes = keystore.deletes
+        // iOS deletes the app's files on uninstall but keeps its Keychain items.
+        SealedStore.deleteAll(dir)
+
+        val fresh = loadOrCreateMe(ready(openStore(keystore, dir)))
+        assertNotEquals(old.identity.peerId, fresh.identity.peerId)
+        assertEquals(deletes + 1, keystore.deletes)
+        assertFalse(oldKey.contentEquals((keystore.load() as KeyResult.Present).key))
+    }
+
+    @Test
     fun aCorruptIdentityRecordCountsAsMissing() = withSodium {
         val keystore = KeyInMemory()
         val store = ready(openStore(keystore, dir))
@@ -153,7 +168,10 @@ private class KeyInMemory : Keystore {
 
     override fun create() = Random.nextBytes(32).also { key = it }
 
+    var deletes = 0
+
     override fun deleteAll() {
         key = null
+        deletes++
     }
 }
