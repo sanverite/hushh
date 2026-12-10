@@ -5,6 +5,7 @@ import app.hushh.mesh.Packet
 import app.hushh.mesh.PhoneOnLinks
 import app.hushh.mesh.RadioCommand
 import app.hushh.mesh.TestMesh
+import app.hushh.mesh.opensNoiseByHand
 import app.hushh.mesh.TestPhone
 import app.hushh.mesh.bytes
 import app.hushh.mesh.withSodium
@@ -39,7 +40,7 @@ class NoiseSessionsTest {
 
     @Test
     fun aDirectMessageTwoHopsAwayOpensOnlyAfterSessionReady() = withSodium {
-        val mesh = TestMesh(3, listOf(0 to 1, 1 to 2))
+        val mesh = TestMesh(3, listOf(0 to 1, 1 to 2)).opensNoiseByHand()
         val (a, b, c) = mesh.phones
 
         assertTrue(!send(mesh, a, c, "first"), "no session yet: not ready")
@@ -57,7 +58,7 @@ class NoiseSessionsTest {
 
     @Test
     fun afterTheRecipientRestartsANewHandshakeGetsMessagesThrough() = withSodium {
-        val mesh = TestMesh(3, listOf(0 to 1, 1 to 2))
+        val mesh = TestMesh(3, listOf(0 to 1, 1 to 2)).opensNoiseByHand()
         val (a, _, c) = mesh.phones
         send(mesh, a, c, "hello")
         mesh.settle(2_000)
@@ -79,7 +80,7 @@ class NoiseSessionsTest {
 
     @Test
     fun aForgedMessageThatDoesNotOpenLeavesTheSessionWorking() = withSodium {
-        val mesh = TestMesh(2, listOf(0 to 1))
+        val mesh = TestMesh(2, listOf(0 to 1)).opensNoiseByHand()
         val (a, c) = mesh.phones
         send(mesh, a, c, "hello")
         mesh.settle(2_000)
@@ -94,7 +95,7 @@ class NoiseSessionsTest {
 
     @Test
     fun aHandshakeWithNoAnswerFailsAfterTenSeconds() = withSodium {
-        val mesh = TestMesh(2, listOf(0 to 1))
+        val mesh = TestMesh(2, listOf(0 to 1)).opensNoiseByHand()
         val nobody = Fingerprint.of(Identity.generate().noisePublicKey)
         assertNull(mesh.phones[0].identityCore.encrypt(nobody, "anyone?".encodeToByteArray()))
         mesh.settle(9_000)
@@ -119,7 +120,7 @@ class NoiseSessionsTest {
 
     @Test
     fun transportMessagesFromOnePeerAreLimitedToAHundredASecond() = withSodium {
-        val mesh = TestMesh(2, listOf(0 to 1))
+        val mesh = TestMesh(2, listOf(0 to 1)).opensNoiseByHand()
         val (a, c) = mesh.phones
         send(mesh, a, c, "hello")
         mesh.settle(2_000)
@@ -135,7 +136,7 @@ class NoiseSessionsTest {
     fun nothingAboutSessionsIsStored() = withSodium {
         val dir = Path(SystemTemporaryDirectory, "hushh-noise-test-${Random.nextLong().toULong()}")
         val store = SealedStore(dir, Random.nextBytes(32))
-        val mesh = TestMesh(listOf(TestPhone("asha", store = store), TestPhone("bilal")), listOf(0 to 1))
+        val mesh = TestMesh(listOf(TestPhone("asha", store = store), TestPhone("bilal")), listOf(0 to 1)).opensNoiseByHand()
         val before = store.loadAll()
         val (a, c) = mesh.phones
         send(mesh, a, c, "hello")

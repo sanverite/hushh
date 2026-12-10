@@ -19,7 +19,7 @@ class MeshRoutingTest {
         val packet = mesh.phones[0].core.sendToPeer(mesh.phones[4].self.peerId, noiseEncrypted, "sealed".encodeToByteArray())!!
         mesh.settle()
         assertEquals(listOf(1, 0, 0, 0, 0, 1, 1), mesh.phones.map { mesh.sends(it, packet.id()) })
-        assertEquals(1, mesh.phones[4].events.count { it is MeshEvent.PacketReceived })
+        assertEquals(1, mesh.phones[4].events.count { it is MeshEvent.PacketReceived && it.packet.type == noiseEncrypted })
     }
 
     @Test

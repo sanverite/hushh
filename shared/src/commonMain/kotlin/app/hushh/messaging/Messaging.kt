@@ -14,9 +14,11 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.serialization.KSerializer
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.Json
+import kotlin.uuid.Uuid
 
 /**
  * The Messaging module (#35): what the screens show, built from the Mesh core's and Identity's
@@ -36,13 +38,21 @@ class Messaging(private val mesh: MeshCore, private val identity: IdentityCore) 
     /** Starred people, by fingerprint, with when they were starred. Local only: nothing is ever sent (FR-6). */
     private val favourites = mutableMapOf<Fingerprint, Long>()
 
+    /** Direct Message conversations, by the other person's fingerprint. Each is one stored record. */
+    private val conversations = mutableMapOf<Fingerprint, Conversation>()
+
     /** The keystore can be read: loads what Messaging stored. Without a [store], nothing is kept. */
     fun unlock(store: SealedStore?) {
         this.store = store
         val records = store?.loadAll().orEmpty()
         settings = records[SETTINGS]?.let(::decodeSettings) ?: Settings()
         for (favourite in records[FAVOURITES]?.let(::decodeFavourites).orEmpty()) favourites[Fingerprint(favourite.fingerprint)] = favourite.addedAt
-        _state.update { it.copy(nearbyNoticeSeen = settings.nearbyNoticeSeen) }
+        for ((name, bytes) in records) {
+            if (!name.startsWith("$CONVERSATION-")) continue
+            val conversation = decode(Conversation.serializer(), bytes) ?: continue
+            conversations[conversation.fingerprint] = conversation
+        }
+        _state.update { it.copy(nearbyNoticeSeen = settings.nearbyNoticeSeen, conversations = conversations.toMap()) }
         refreshPeople()
     }
 
@@ -68,13 +78,99 @@ class Messaging(private val mesh: MeshCore, private val identity: IdentityCore) 
             }
             is MeshEvent.PeerCount -> _state.update { it.copy(peerCount = event.count) }
             is MeshEvent.Radio -> _state.update { it.copy(radioOn = event.on) }
-            is MeshEvent.PacketReceived -> receive(event.packet)
+            is MeshEvent.PacketReceived -> if (event.packet.type == Packet.TYPE_NOISE_ENCRYPTED) {
+                identity.decrypt(event.packet)?.let { receiveDirect(it.from, it.plaintext) }
+            } else {
+                receive(event.packet)
+            }
             is MeshEvent.PeerAnnounced -> {}
         }
     }
 
     fun onIdentityEvent(event: IdentityEvent) {
-        if (event is IdentityEvent.Verified) refreshPeople()
+        when (event) {
+            is IdentityEvent.Verified -> refreshPeople()
+            // Messages that waited for the handshake.
+            is IdentityEvent.SessionReady -> conversations[event.fingerprint]?.messages?.filter { it.outgoing && it.status == Status.Pending }
+                ?.forEach { sendDirect(event.fingerprint, it) }
+            else -> {}
+        }
+    }
+
+    /**
+     * Sends a Direct Message, encrypted to [to]'s fingerprint, and stores it as pending; null if
+     * empty, too long or locked. With no session yet it goes once the handshake completes.
+     */
+    fun sendDirect(to: Fingerprint, text: String): DirectMessage? {
+        if (identity.me == null || text.isBlank() || bytesLeft(text) < 0) return null
+        val message = DirectMessage(Uuid.random().toString().uppercase(), outgoing = true, text, now, Status.Pending)
+        if (!save(to) { it + message }) return null
+        sendDirect(to, message)
+        return message
+    }
+
+    /**
+     * Sends read receipts for [with]'s messages not yet marked read. The Thread screen calls it when
+     * the messages are on screen with the app in the foreground. Best effort: sent once, never retried.
+     */
+    fun markRead(with: Fingerprint) {
+        val unread = conversations[with]?.messages?.filter { !it.outgoing && it.status != Status.Read }.orEmpty()
+        if (unread.isEmpty()) return
+        for (message in unread) sendPayload(with, DirectPayload.receipt(DirectPayload.READ, message.id))
+        val ids = unread.map { it.id }.toSet()
+        save(with) { messages -> messages.map { if (it.id in ids) it.copy(status = Status.Read) else it } }
+    }
+
+    private fun sendDirect(to: Fingerprint, message: DirectMessage) {
+        DirectPayload.message(message.id, message.text)?.let { sendPayload(to, it) }
+    }
+
+    /** Encrypts and sends a payload; with no session, Identity starts a handshake and the payload is not sent. */
+    private fun sendPayload(to: Fingerprint, payload: ByteArray) {
+        identity.encrypt(to, payload)?.let { mesh.sendToPeer(to.peerId, Packet.TYPE_NOISE_ENCRYPTED, it) }
+    }
+
+    /**
+     * A Direct Message or receipt from [from]. A message is stored once, by its ID, and every copy
+     * is answered with a delivered receipt, so a lost receipt is repaired by the sender's next resend.
+     */
+    private fun receiveDirect(from: Fingerprint, plaintext: ByteArray) {
+        val body = plaintext.copyOfRange(1, plaintext.size)
+        when (plaintext[0].toInt()) {
+            DirectPayload.PRIVATE_MESSAGE -> {
+                val (id, text) = DirectPayload.parseMessage(body) ?: return
+                val known = conversations[from]?.messages?.any { it.id == id } == true
+                if (!known && !save(from) { it + DirectMessage(id, outgoing = false, text, now, Status.Delivered) }) return
+                sendPayload(from, DirectPayload.receipt(DirectPayload.DELIVERED, id))
+            }
+            DirectPayload.DELIVERED, DirectPayload.READ -> {
+                val id = body.decodeUtf8OrNull() ?: return
+                val status = if (plaintext[0].toInt() == DirectPayload.READ) Status.Read else Status.Delivered
+                val message = conversations[from]?.messages?.find { it.id == id && it.outgoing } ?: return
+                // Read is never undone by a late delivered receipt.
+                if (message.status >= status) return
+                save(from) { messages -> messages.map { if (it.id == id) it.copy(status = status) else it } }
+            }
+        }
+    }
+
+    /**
+     * Changes [with]'s conversation and stores it; false if it couldn't be stored. The other
+     * person's Known Identity is kept with it, so the conversation can continue after a restart.
+     */
+    private fun save(with: Fingerprint, change: (List<DirectMessage>) -> List<DirectMessage>): Boolean {
+        val old = conversations[with]
+        val nickname = identity.lookup(with)?.nickname ?: old?.nickname.orEmpty()
+        val conversation = Conversation(with.hex, nickname, change(old?.messages.orEmpty()))
+        try {
+            store?.put(store!!.recordName(CONVERSATION, with.hex.encodeToByteArray()), json.encodeToString(Conversation.serializer(), conversation).encodeToByteArray())
+        } catch (e: Exception) {
+            return false
+        }
+        conversations[with] = conversation
+        if (old == null) identity.keep(with, true)
+        _state.update { it.copy(conversations = conversations.toMap()) }
+        return true
     }
 
     /**
@@ -85,7 +181,7 @@ class Messaging(private val mesh: MeshCore, private val identity: IdentityCore) 
     fun setFavourite(fingerprint: Fingerprint, favourite: Boolean) {
         if (favourite == fingerprint in favourites) return
         if (favourite) favourites[fingerprint] = now else favourites.remove(fingerprint)
-        identity.keep(fingerprint, favourite)
+        identity.keep(fingerprint, favourite || fingerprint in conversations)
         val records = favourites.map { (fingerprint, addedAt) -> FavouriteRecord(fingerprint.hex, addedAt) }
         store?.put(FAVOURITES, json.encodeToString(ListSerializer(FavouriteRecord.serializer()), records).encodeToByteArray())
         refreshPeople()
@@ -93,14 +189,16 @@ class Messaging(private val mesh: MeshCore, private val identity: IdentityCore) 
 
     /** Rebuilds People: everyone reachable now, then Favourites who are away. Also after a scan changed Verified. */
     fun refreshPeople() {
-        val reachable = _state.value.peers.mapNotNull { peer ->
-            val fingerprint = identity.fingerprintOf(peer.id) ?: return@mapNotNull null
-            Person(fingerprint, peer.nickname, reachable = true, fingerprint in favourites, identity.isVerified(fingerprint))
-        }
-        val away = favourites.keys.filter { favourite -> reachable.none { it.fingerprint == favourite } }.map {
-            Person(it, identity.lookup(it)?.nickname.orEmpty(), reachable = false, favourite = true, identity.isVerified(it))
-        }.sortedBy { it.nickname }
+        val reachable = _state.value.peers.mapNotNull { identity.fingerprintOf(it.id)?.let(::person) }
+        val away = favourites.keys.filter { favourite -> reachable.none { it.fingerprint == favourite } }.map(::person).sortedBy { it.nickname }
         _state.update { it.copy(people = reachable + away) }
+    }
+
+    /** Someone as People and the Thread screen show them, reachable or not. */
+    fun person(fingerprint: Fingerprint): Person {
+        val peer = _state.value.peers.find { it.id == fingerprint.peerId }
+        val nickname = peer?.nickname ?: identity.lookup(fingerprint)?.nickname ?: conversations[fingerprint]?.nickname.orEmpty()
+        return Person(fingerprint, nickname, reachable = peer != null, fingerprint in favourites, identity.isVerified(fingerprint))
     }
 
     /** Whether other phones can find this one; the radio adapter knows, from whether it can advertise. */
@@ -146,14 +244,12 @@ class Messaging(private val mesh: MeshCore, private val identity: IdentityCore) 
         store?.put(SETTINGS, json.encodeToString(Settings.serializer(), settings).encodeToByteArray())
     }
 
-    private fun decodeFavourites(bytes: ByteArray): List<FavouriteRecord>? = try {
-        json.decodeFromString(ListSerializer(FavouriteRecord.serializer()), bytes.decodeToString())
-    } catch (e: Exception) {
-        null
-    }
+    private fun decodeFavourites(bytes: ByteArray) = decode(ListSerializer(FavouriteRecord.serializer()), bytes)
 
-    private fun decodeSettings(bytes: ByteArray): Settings? = try {
-        json.decodeFromString(Settings.serializer(), bytes.decodeToString())
+    private fun decodeSettings(bytes: ByteArray) = decode(Settings.serializer(), bytes)
+
+    private fun <T> decode(serializer: KSerializer<T>, bytes: ByteArray): T? = try {
+        json.decodeFromString(serializer, bytes.decodeToString())
     } catch (e: Exception) {
         null
     }
@@ -172,6 +268,7 @@ class Messaging(private val mesh: MeshCore, private val identity: IdentityCore) 
         const val NEARBY_FOR = 6 * 60 * 60 * 1_000L
         private const val SETTINGS = "settings"
         private const val FAVOURITES = "favourites"
+        private const val CONVERSATION = "conversation"
         private val json = Json { ignoreUnknownKeys = true }
     }
 }
@@ -191,6 +288,7 @@ data class MessagingState(
     val keepOpenHint: Boolean = false,
     /** Whether "Got it" was tapped on the notice that Nearby is public; null until the store is read. */
     val nearbyNoticeSeen: Boolean? = null,
+    val conversations: Map<Fingerprint, Conversation> = emptyMap(),
 ) {
     /** Nicknames two reachable people share: each gets a short tag from its fingerprint (FR-3). */
     val sharedNicknames: Set<String> = peers.groupBy { it.nickname }.filterValues { it.size > 1 }.keys
@@ -218,6 +316,21 @@ data class Person(
 ) {
     val tag get() = "#" + fingerprint.hex.take(4)
 }
+
+/** A Direct Message conversation, stored as one sealed record. */
+@Serializable
+data class Conversation(private val with: String, val nickname: String, val messages: List<DirectMessage>) {
+    val fingerprint get() = Fingerprint(with)
+}
+
+/**
+ * A Direct Message. Its ID is bitchat's UUID string. Outgoing: pending, then delivered, then read.
+ * Incoming: delivered until its read receipt was sent.
+ */
+@Serializable
+data class DirectMessage(val id: String, val outgoing: Boolean, val text: String, val sentAt: Long, val status: Status)
+
+enum class Status { Pending, Delivered, Read }
 
 @Serializable
 private class FavouriteRecord(val fingerprint: String, val addedAt: Long)

@@ -1,6 +1,7 @@
 package app.hushh
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -39,7 +40,7 @@ import org.jetbrains.compose.resources.stringResource
 
 /** People: everyone reachable now, then Favourites who are away, greyed. */
 @Composable
-fun PeopleScreen(people: List<Person>, onFavourite: (Person, Boolean) -> Unit) {
+fun PeopleScreen(people: List<Person>, onOpen: (Person) -> Unit, onFavourite: (Person, Boolean) -> Unit) {
     if (people.isEmpty()) {
         EmptyState(Res.string.people_empty_title, Res.string.people_empty_body)
         return
@@ -49,11 +50,11 @@ fun PeopleScreen(people: List<Person>, onFavourite: (Person, Boolean) -> Unit) {
     LazyColumn {
         if (reachable.isNotEmpty()) {
             item { Section(Res.string.people_section_nearby, reachable.size) }
-            items(reachable, key = { it.fingerprint.hex }) { PersonRow(it, it.nickname in shared, onFavourite) }
+            items(reachable, key = { it.fingerprint.hex }) { PersonRow(it, it.nickname in shared, onOpen, onFavourite) }
         }
         if (away.isNotEmpty()) {
             item { Section(Res.string.people_section_favourites, away.size) }
-            items(away, key = { it.fingerprint.hex }) { PersonRow(it, false, onFavourite) }
+            items(away, key = { it.fingerprint.hex }) { PersonRow(it, false, onOpen, onFavourite) }
         }
     }
 }
@@ -69,9 +70,9 @@ private fun Section(title: StringResource, count: Int) {
 }
 
 @Composable
-private fun PersonRow(person: Person, showTag: Boolean, onFavourite: (Person, Boolean) -> Unit) {
+private fun PersonRow(person: Person, showTag: Boolean, onOpen: (Person) -> Unit, onFavourite: (Person, Boolean) -> Unit) {
     Row(
-        Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
+        Modifier.fillMaxWidth().clickable { onOpen(person) }.padding(start = 16.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Row(Modifier.weight(1f).alpha(if (person.reachable) 1f else 0.5f), verticalAlignment = Alignment.CenterVertically) {

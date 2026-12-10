@@ -20,7 +20,7 @@ class MeshFragmentTest {
         val sealed = Random.nextBytes(3_000)
         asha.core.sendToPeer(bilal.self.peerId, noiseEncrypted, sealed)
         mesh.settle()
-        val received = bilal.events.filterIsInstance<MeshEvent.PacketReceived>().map { it.packet }
+        val received = bilal.events.filterIsInstance<MeshEvent.PacketReceived>().map { it.packet }.filter { it.type == noiseEncrypted }
         assertEquals(1, received.size)
         assertContentEquals(sealed, received.single().payload)
         assertEquals(0, relay.events.count { it is MeshEvent.PacketReceived })

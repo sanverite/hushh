@@ -116,3 +116,7 @@ print("group.message", hex(try! GroupCrypto.sealMessage(content: "meet at gate 3
 print("group.keySync", hex(GroupKeySyncRequestPayload.makeSigned(groupID: groupID, currentEpoch: 1, observedEpoch: 2,
                                                                  requesterFingerprint: rahulFingerprint, timestampMs: ts,
                                                                  sign: { try? rahulSign.signature(for: $0) })!.encode()!))
+
+// Direct Messages: bitchat's PrivateMessagePacket, inside a privateMessage (0x01) Noise payload.
+// Receipts are the type byte (read 0x02, delivered 0x03) and the message ID.
+print("dm.privateMessage", hex(PrivateMessagePacket(messageID: "6F1D2C3B-4A59-4E6F-8D7C-0B1A2F3E4D5C", content: "नमस्ते, by the tent 🙏").encode()!))

@@ -24,9 +24,11 @@ for f in BinaryProtocol BitchatPacket CompressionUtil MessagePadding MessageType
          PacketPayloadLimits FileTransferLimits PeerCapabilities BinaryEncodingUtils Data+Hex Data+SHA256 String+Ext; do
   grep -v "import BitLogger" "$SRC/$f.swift" | sed "s/^private import/import/" > "$WORK/build/$f.swift"
 done
-# Only AnnouncementPacket from Packets.swift; the rest needs the whole app.
+# Only AnnouncementPacket and PrivateMessagePacket from Packets.swift; the rest needs the whole app.
 { echo "import Foundation"
   awk '/^struct AnnouncementPacket/{p=1} /^\/\/\/ State that is authoritative/{p=0} p' \
+    "$WORK/bitchat/bitchat/Protocols/Packets.swift"
+  awk '/^struct PrivateMessagePacket/{p=1} p{print} p&&/^}/{exit}' \
     "$WORK/bitchat/bitchat/Protocols/Packets.swift"; } > "$WORK/build/AnnouncementPacket.swift"
 grep -v "import struct BitFoundation" "$WORK/bitchat/bitchat/Sync/PacketIdUtil.swift" > "$WORK/build/PacketIdUtil.swift"
 for f in bitchat/Sync/GCSFilter bitchat/Sync/SyncTypeFlags bitchat/Models/RequestSyncPacket bitchat/Services/BLE/BLEOutboundFragmentPlanner \

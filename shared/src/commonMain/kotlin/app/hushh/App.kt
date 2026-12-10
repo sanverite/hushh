@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -49,6 +50,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import app.hushh.store.Keystore
+import app.hushh.identity.Fingerprint
 import app.hushh.identity.Identity
 import app.hushh.identity.IdentityCore
 import app.hushh.identity.IdentityEvent
@@ -81,8 +83,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import app.hushh.mesh.MeshCore
-import app.hushh.mesh.MeshEvent
-import app.hushh.mesh.Packet
 import app.hushh.messaging.Messaging
 import app.hushh.mesh.RadioCommand
 import com.ionspin.kotlin.crypto.LibsodiumInitializer
@@ -198,9 +198,8 @@ private suspend fun startMesh(startRadio: StartRadio?): Mesh = starting.withLock
         radio = { radio?.handle(it) },
         events = {
             identity.onMeshEvent(it)
+            // Messaging opens Noise messages; Identity handles verification and Group state inside.
             messaging?.onMeshEvent(it)
-            // Until Messaging (#26) opens them, Noise messages are opened only for what Identity handles: verification.
-            if (it is MeshEvent.PacketReceived && it.packet.type == Packet.TYPE_NOISE_ENCRYPTED) identity.decrypt(it.packet)
         },
         pinnedSigningKey = identity::pinnedSigningKey,
     )
@@ -284,6 +283,8 @@ fun App(storage: Storage? = null, scanQr: ScanQr? = null, startRadio: StartRadio
         var holding by remember { mutableStateOf(false) }
         var verifying by rememberSaveable { mutableStateOf(false) }
         var scanning by rememberSaveable { mutableStateOf(false) }
+        // The Direct Message conversation open, by the other person's fingerprint.
+        var thread by rememberSaveable { mutableStateOf<String?>(null) }
         // This phone's code, made again every minute so it is always well inside bitchat's ± 5 min.
         val code by produceState<String?>(null, mesh, me) {
             while (true) {
@@ -299,6 +300,7 @@ fun App(storage: Storage? = null, scanQr: ScanQr? = null, startRadio: StartRadio
                     erasing = true
                     tab = Tab.Nearby
                     verifying = false
+                    thread = null
                 }
                 erasing = false
             }
@@ -328,6 +330,22 @@ fun App(storage: Storage? = null, scanQr: ScanQr? = null, startRadio: StartRadio
             }
             return@MaterialTheme
         }
+        val open = thread?.let(::Fingerprint)
+        if (open != null && running != null && me != null && state != null) {
+            NavigationBackHandler(rememberNavigationEventState(NavigationEventInfo.None), onBackCompleted = { thread = null })
+            Box(Modifier.fillMaxSize().navigationBarsPadding().imePadding()) {
+                ThreadScreen(
+                    running.messaging.person(open),
+                    state.conversations[open]?.messages.orEmpty(),
+                    onBack = { thread = null },
+                    onFavourite = { running.messaging.setFavourite(open, it) },
+                    onVerify = { verifying = true },
+                    onShown = { running.messaging.markRead(open) },
+                    onSend = { running.messaging.sendDirect(open, it) },
+                )
+            }
+            return@MaterialTheme
+        }
         Scaffold(
             topBar = { TopBar(tab, state?.peerCount ?: 0, holding, { holding = it }, wipe) },
             bottomBar = { BottomBar(tab) { tab = it } },
@@ -342,7 +360,9 @@ fun App(storage: Storage? = null, scanQr: ScanQr? = null, startRadio: StartRadio
                             onNoticeSeen = running.messaging::nearbyNoticeSeen,
                             onSend = { running.messaging.post(it) },
                         )
-                        Tab.People -> PeopleScreen(state.people) { person, favourite -> running.messaging.setFavourite(person.fingerprint, favourite) }
+                        Tab.People -> PeopleScreen(state.people, onOpen = { thread = it.fingerprint.hex }) { person, favourite ->
+                            running.messaging.setFavourite(person.fingerprint, favourite)
+                        }
                         Tab.Settings -> SettingsScreen(nickname, onVerify = { verifying = true }, onPanicWipe = wipe) { new ->
                             nickname = new
                             val store = running.store ?: return@SettingsScreen

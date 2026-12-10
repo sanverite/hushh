@@ -3,6 +3,7 @@ package app.hushh.identity
 import app.hushh.mesh.MeshEvent
 import app.hushh.mesh.Packet
 import app.hushh.mesh.TestMesh
+import app.hushh.mesh.opensNoiseByHand
 import app.hushh.mesh.TestPhone
 import app.hushh.mesh.withSodium
 import app.hushh.store.SealedStore
@@ -33,7 +34,7 @@ class GroupsTest {
     private fun mesh() = TestMesh(
         listOf(TestPhone("asha", store = store("asha")), TestPhone("bilal", store = store("bilal")), TestPhone("chen", store = store("chen"))),
         listOf(0 to 1, 1 to 2),
-    )
+    ).opensNoiseByHand()
 
     /** Phones whose Noise messages are lost for now, as if out of range. */
     private val deaf = mutableSetOf<TestPhone>()
@@ -219,7 +220,7 @@ class GroupsTest {
         val mesh = TestMesh(
             listOf(TestPhone("asha"), TestPhone("xia"), TestPhone("yuki"), TestPhone("zed")),
             listOf(0 to 1, 0 to 2, 0 to 3),
-        )
+        ).opensNoiseByHand()
         val (asha, xia, yuki, zed) = mesh.phones
         val groupId = Random.nextBytes(16)
         val roster = listOf(xia, yuki, asha, zed).map { GroupMember(it.fingerprint, it.identity.signingPublicKey, it.nickname) }
@@ -297,7 +298,7 @@ class GroupsTest {
         val mesh = TestMesh(
             listOf(TestPhone("asha", blocked = { it == blocked }), TestPhone("bilal", bilalKeys), TestPhone("chen")),
             listOf(0 to 1, 1 to 2),
-        )
+        ).opensNoiseByHand()
         val (asha, bilal, chen) = mesh.phones
         bilal.identityCore.createGroup("from bilal", listOf(asha.fingerprint, chen.fingerprint))
         mesh.run()
@@ -339,7 +340,7 @@ class GroupsTest {
         val mesh = TestMesh(
             listOf(TestPhone("asha", blocked = { it == yukiFp }), TestPhone("xia"), TestPhone("yuki", yukiKeys)),
             listOf(0 to 1, 0 to 2),
-        )
+        ).opensNoiseByHand()
         val (asha, xia, yuki) = mesh.phones
         val groupId = Random.nextBytes(16)
         val roster = listOf(xia, yuki, asha).map { GroupMember(it.fingerprint, it.identity.signingPublicKey, it.nickname) }

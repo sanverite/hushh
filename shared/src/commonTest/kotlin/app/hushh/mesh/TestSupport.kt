@@ -52,6 +52,9 @@ class TestPhone(
     /** Where radio commands go besides [sent], e.g. into another phone's core. */
     var radio: (RadioCommand) -> Unit = {}
 
+    /** Whether Messaging opens Noise messages, as in the app; off for Identity tests that open them themselves. */
+    var opensNoise = true
+
     /** Whether each write is done as soon as it is sent, as a radio with room would; off to stall the Links. */
     var writesDone = true
 
@@ -67,7 +70,7 @@ class TestPhone(
         events = {
             events += it
             identityCore.onMeshEvent(it)
-            messaging.onMeshEvent(it)
+            if (opensNoise || it !is MeshEvent.PacketReceived || it.packet.type != Packet.TYPE_NOISE_ENCRYPTED) messaging.onMeshEvent(it)
         },
         pinnedSigningKey = identityCore::pinnedSigningKey,
     )
@@ -157,7 +160,7 @@ class TestMesh(phones: List<TestPhone>, private val edges: List<Pair<Int, Int>>)
     /** Rebuilds phone [i] as after an app restart: the same Identity and store, nothing in memory, the same Links. */
     fun restart(i: Int, locked: Boolean = false): TestPhone {
         val old = phones[i]
-        phones[i] = TestPhone(old.nickname, old.identity, locked, store = old.store)
+        phones[i] = TestPhone(old.nickname, old.identity, locked, store = old.store).also { it.opensNoise = old.opensNoise }
         wire(i)
         phones[i].tick(now)
         for ((a, b) in edges) if (a == i || b == i) connect(a, b)
@@ -226,3 +229,6 @@ class PhoneOnLinks(links: List<String>) {
     /** Writes so far, then forgets them. */
     fun writes(): List<RadioCommand.Write> = phone.sent.filterIsInstance<RadioCommand.Write>().also { phone.sent.clear() }
 }
+
+/** For Identity tests that open Noise messages themselves, as Messaging does in the app. */
+fun TestMesh.opensNoiseByHand() = also { mesh -> mesh.phones.forEach { it.opensNoise = false } }
