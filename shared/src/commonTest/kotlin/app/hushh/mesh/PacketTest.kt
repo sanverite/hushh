@@ -1,5 +1,6 @@
 package app.hushh.mesh
 
+import app.hushh.identity.Identity
 import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
@@ -95,6 +96,6 @@ class PacketTest {
     @Test
     fun peerIdIsFirst8BytesOfSha256OfNoiseKey() = withSodium {
         // SHA-256(00 01 .. 1f) = 630dcd2966c4336691125448bbb25b4ff412a49c732db2c8abc1b8581bd710dd
-        assertEquals(PeerId("630dcd2966c43366"), Identity.peerIdOf(ByteArray(32) { it.toByte() }))
+        assertEquals(PeerId("630dcd2966c43366"), PeerId.of(ByteArray(32) { it.toByte() }))
     }
 }

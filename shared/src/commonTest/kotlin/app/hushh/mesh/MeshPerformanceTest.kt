@@ -1,5 +1,6 @@
 package app.hushh.mesh
 
+import app.hushh.identity.Identity
 import com.ionspin.kotlin.crypto.LibsodiumInitializer
 import kotlin.random.Random
 import kotlin.test.Test
@@ -63,7 +64,7 @@ class MeshPerformanceTest {
         /** When each Link's write in flight is done: the radio sends 20 KB/s on a Link, its best. */
         val doneAt = mutableMapOf<String, Long>()
         val core: MeshCore = MeshCore(
-            LocalPeer("me", me.noisePublicKey, me.signingPublicKey),
+            LocalPeer("me", me.noisePublicKey, me.signingPublicKey).let { self -> { self } },
             sign = me::sign,
             verify = { signature, data, key -> Identity.verify(signature, data, key) },
             radio = {

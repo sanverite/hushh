@@ -20,4 +20,9 @@ dependencies {
     implementation(project(":shared"))
     implementation(libs.androidx.activity.compose)
     implementation(libs.compose.ui)
+    implementation(libs.camerax.camera2)
+    implementation(libs.camerax.lifecycle)
+    implementation(libs.camerax.view)
+    // The bundled model: works offline, with no Google Play services download.
+    implementation(libs.mlkit.barcode)
 }

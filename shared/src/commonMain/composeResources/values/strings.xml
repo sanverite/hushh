@@ -29,4 +29,23 @@
     <string name="panic_hold_hint">Keep holding to erase everything. Let go to cancel.</string>
     <string name="panic_erasing_title">Erasing…</string>
     <string name="panic_erasing_body">Messages, identity, favourites and settings are being deleted.</string>
+    <string name="settings_verify">Verify a person</string>
+    <string name="settings_verify_body">Show your code or scan theirs</string>
+    <string name="verify_title">Verify a person</string>
+    <string name="verify_back">Back</string>
+    <string name="verify_tab_my_code">My code</string>
+    <string name="verify_tab_scan">Scan</string>
+    <string name="verify_my_code_hint">Ask your friend to scan this code in person.\nCodes refresh every 5 minutes.</string>
+    <string name="verify_scan_point">Point at your friend's hushh code</string>
+    <string name="verify_scan_hint">Meet in person. Scanning proves the person in front of you is the one you're chatting with.</string>
+    <string name="verify_checking">Checking with their phone…</string>
+    <string name="verify_success_title">%1$s is verified</string>
+    <string name="verify_success_body">You'll see a shield next to %1$s from now on.</string>
+    <string name="verify_failure_title">This code doesn't match</string>
+    <string name="verify_failure_body">It may not be them. Don't share anything private until you've checked in person.</string>
+    <string name="verify_clock_title">Check both phones' clock</string>
+    <string name="verify_clock_body">This code was made more than 5 minutes from your phone's time. Set both phones to the right time and scan again.</string>
+    <string name="verify_try_again">Try again</string>
+    <string name="verify_done">Done</string>
+    <string name="people_verified">Verified</string>
 </resources>

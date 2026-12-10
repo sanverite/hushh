@@ -1,6 +1,8 @@
 package app.hushh
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -11,6 +13,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -25,7 +28,9 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalFocusManager
@@ -42,11 +47,13 @@ import hushh.shared.generated.resources.settings_panic_wipe_body
 import hushh.shared.generated.resources.settings_panic_wipe_tip
 import hushh.shared.generated.resources.settings_nickname
 import hushh.shared.generated.resources.settings_nickname_hint
+import hushh.shared.generated.resources.settings_verify
+import hushh.shared.generated.resources.settings_verify_body
 import org.jetbrains.compose.resources.stringResource
 
 /** A first Settings screen with the Nickname and Panic Wipe; the full screen comes in #73. */
 @Composable
-fun SettingsScreen(nickname: String, onPanicWipe: () -> Unit, onNicknameChange: (String) -> Unit) {
+fun SettingsScreen(nickname: String, onVerify: () -> Unit, onPanicWipe: () -> Unit, onNicknameChange: (String) -> Unit) {
     var text by remember(nickname) { mutableStateOf(nickname) }
     var confirming by remember { mutableStateOf(false) }
     val focus = LocalFocusManager.current
@@ -65,6 +72,17 @@ fun SettingsScreen(nickname: String, onPanicWipe: () -> Unit, onNicknameChange: 
             keyboardActions = KeyboardActions(onDone = { focus.clearFocus() }),
             modifier = Modifier.fillMaxWidth().onFocusChanged { if (!it.isFocused) save() },
         )
+        Spacer(Modifier.size(8.dp))
+        Row(
+            Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).clickable(onClick = onVerify).padding(vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text(stringResource(Res.string.settings_verify), style = MaterialTheme.typography.bodyLarge)
+                Text(stringResource(Res.string.settings_verify_body), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
         Spacer(Modifier.weight(1f))
         Button(
             onClick = { confirming = true },

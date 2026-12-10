@@ -241,7 +241,7 @@ One store holds everything that survives a restart: the own Identity, Known Iden
 
 The Mesh is a best-effort, crypto-agnostic carrier. It owns Links, Relay, routing, fragments, the catch-up store and the Peer table. Identity (#25) gives it two functions, signing what this phone originates and verifying an Ed25519 signature, and keeps the private key; Noise handshakes and encrypted packets addressed to this phone pass through it as opaque bytes, so a Relay bug cannot touch keys (NFR-1, FR-5).
 
-Interface to the rest of the app: **send broadcast**, **send to Peer**, **packet received for this phone**, **Peer reachable / gone**, **Peer count**. Only what Messaging handles goes up as **packet received**: verified Nearby posts, and Noise handshakes and encrypted packets addressed to this phone (including ones rebuilt from fragments). Sync requests, raw fragments and other bitchat-only types stay in the Mesh.
+Interface to the rest of the app: **send broadcast**, **send to Peer**, **packet received for this phone**, **Peer reachable / gone**, **Peer count**. Only what Messaging handles goes up as **packet received**: verified Nearby posts, Noise handshakes and encrypted packets addressed to this phone (including ones rebuilt from fragments), and Group messages from any sender, since bitchat broadcasts those unsigned and the sender's signature is inside the ciphertext. Sync requests, raw fragments and other bitchat-only types stay in the Mesh.
 
 | Path | Delivery | How |
 |---|---|---|
@@ -276,8 +276,9 @@ Interface to the rest of the app:
 |---|---|---|
 | Mesh | `sign(packet bytes)`, `verify(signature, bytes, signing key)` | valid or not |
 | Messaging | encrypt to fingerprint; seal for Group; create Group, add or remove member, leave | Noise or Group packet bytes for the Mesh, or "not ready" |
-| Messaging | decrypt packet received for this phone; open Group message | plaintext and the verified sender fingerprint, or dropped |
+| Messaging | decrypt packet received for this phone; open Group message | plaintext and the verified sender fingerprint, or dropped; verification challenges and responses, Group invites, key updates and key-sync requests are handled inside Identity and never returned |
 | Messaging, UI | start QR verification; my QR code | **session ready / failed**, **Identity verified**, **Group invite pending**, **Group state changed** |
+| Identity | Messaging's "blocked?" check, given at start | Group invites from a blocked fingerprint are dropped silently; updates to a Group already joined still apply |
 
 | Path | Delivery | How |
 |---|---|---|
@@ -285,9 +286,9 @@ Interface to the rest of the app:
 | Direct Message plaintext waiting for a session | Not held by Identity | Messaging's outbox resends on **session ready**, so retries live in one place (ADR-0005) |
 | Group invite and key update | At-least-once, end to end | Noise-encrypted to each member and carried by Messaging's outbox, so a member who is away gets the key when back in range. Duplicates are dropped by (group ID, epoch). A rotation costs one packet per remaining member, ≤ 63 |
 | Group message | Best effort, repaired by catch-up | Sealed with the current epoch key, signed inside by the sender, flooded by the Mesh |
-| QR verification | Request-response over Noise | Scan a QR (valid signature, timestamp ± 5 min) → `verifyChallenge` with a fresh nonce → Verified only on a `verifyResponse` signed by the QR's Ed25519 key. hushh always answers bitchat's challenges |
+| QR verification | Request-response over Noise | Scan a QR (valid signature, timestamp ± 5 min) → `verifyChallenge` with a fresh nonce → Verified only on a `verifyResponse` signed by the QR's Ed25519 key, else failed; no answer in 20 s fails. A QR whose Ed25519 key differs from the one pinned for its fingerprint fails and clears Verified. hushh always answers bitchat's challenges |
 
-- **Signing** (NFR-4, NFR-1, FR-5): every packet hushh originates is Ed25519-signed: announce, Nearby post, leave, Noise handshake and transport, Group message. bitchat drops unsigned Nearby posts from known Peers, and the Mesh's Relay rule checks signatures when the sender is known. The signature never covers TTL, so the packet ID stays stable across Relays.
+- **Signing** (NFR-4, NFR-1, FR-5): every packet hushh originates is Ed25519-signed: announce, Nearby post, leave, Noise handshake and transport, Group message. bitchat drops unsigned Nearby posts from known Peers, and the Mesh's Relay rule checks signatures when the sender is known. The signature never covers TTL, so the packet ID stays stable across Relays. bitchat sends Noise handshake and transport packets unsigned, because Noise authenticates them, so the Mesh accepts a missing signature on those two types only; a signature that is present must still be valid.
 - **QR format** (FR-7, NFR-4): bitchat's `bitchat://verify?v=1&noise=…&sign=…&nick=…&ts=…&nonce=…&sig=…`, with no `npub`, so each app scans the other's code. Verified is stored with the fingerprint and the pinned signing key, and is cleared if either one ever changes.
 - **Group invites need consent** (FR-14, FR-8): an invite appears as "X added you to Y: Join / Decline", and its messages are not shown until the user joins. Declining is silent, because bitchat has no decline message; the creator's roster still lists the user. Invites from blocked Identities are dropped silently. bitchat joins automatically; hushh asks so that strangers in a crowd cannot push content onto a phone.
 
@@ -329,7 +330,7 @@ Messaging calls the Mesh (**send broadcast**, **send to Peer**) and Identity (en
 |---|---|---|
 | Keystore unavailable (booted, not yet unlocked) | Identity reports itself locked: the Mesh relays other Peers' packets (verifying needs only public keys) but sends no announces and nothing of its own. Retried on unlock. Never regenerates: a new Identity is created only when no Identity record exists at all (FR-1, NFR-1) | Degrade gracefully (RI 5) |
 | Wrapping key lost while app data remains | The data can never be decrypted, so hushh finishes a Panic Wipe silently and starts as a fresh install. It shows no message, because an interrupted Panic Wipe looks exactly the same and must stay indistinguishable from a fresh install (FR-10, NFR-1) | Fail cleanly, no half state |
-| Stale Noise session (other phone restarted) | A handshake from a fingerprint that already has a session replaces the session once it completes. A decrypt failure drops the session, starts a new handshake within the rate limits and emits **session failed**. Messaging's outbox resends after **session ready**; Identity retries nothing (FR-4, NFR-2, NFR-5) | Retries in one place (ADR-0005) |
+| Stale Noise session (other phone restarted) | A handshake from a fingerprint that already has a session replaces the session once it completes. A message from a Peer with no session starts a new handshake within the rate limits. A message that fails to open is dropped and the session kept, as bitchat does: bitchat sends Noise packets unsigned, so dropping the session would let one forged packet end it. Messaging's outbox resends after **session ready**; Identity retries nothing (FR-4, NFR-2, NFR-5) | Retries in one place (ADR-0005) |
 | Handshake floods | 10 handshakes per minute per Peer, 30 globally; 100 transport messages/s per Peer, 500 globally, as bitchat (NFR-8, NFR-3) | Rate limiting per client (SDI1 4) |
 | Group abuse by strangers | At most 16 pending invites (oldest dropped; stored so they survive a restart) and 64 Groups. An admin answers at most one key-sync request per member per Group per minute, and only to roster members. Messages for an unknown group ID are relayed, never decrypted. A state naming a different creator for a known group ID is rejected (FR-14, NFR-1, NFR-3) | Rate limiting, bulkhead on storage (SDI1 4, RI 5) |
 | Wrong phone clock (no time sync offline) | bitchat's windows are kept for interop (QR ± 5 min, packets ± 120 s, Group messages 6 h). A QR that fails only on its timestamp shows "Check both phones' clock" (FR-7, NFR-4) | Degrade gracefully |

@@ -1,5 +1,6 @@
 package app.hushh.mesh
 
+import app.hushh.identity.Identity
 import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals

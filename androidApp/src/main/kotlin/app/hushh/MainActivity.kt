@@ -41,7 +41,9 @@ class MainActivity : ComponentActivity() {
                     }
                 })
             }) {
-                App(storage) { core, feed -> AndroidRadio(context, core, feed).also { it.begin() } }
+                App(storage, scanQr = { modifier, onScanned -> CameraQrScanner(this, modifier, onScanned) }) { core, feed ->
+                    AndroidRadio(context, core, feed).also { it.begin() }
+                }
             }
         }
     }

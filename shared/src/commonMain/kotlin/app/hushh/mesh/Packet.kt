@@ -101,6 +101,8 @@ data class Packet(
     companion object {
         const val TYPE_ANNOUNCE = 0x01
         const val TYPE_MESSAGE = 0x02
+        const val TYPE_NOISE_HANDSHAKE = 0x10
+        const val TYPE_NOISE_ENCRYPTED = 0x11
         const val TYPE_FRAGMENT = 0x20
         const val TYPE_REQUEST_SYNC = 0x21
         const val TYPE_GROUP_MESSAGE = 0x25

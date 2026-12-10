@@ -21,6 +21,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import app.hushh.mesh.Peer
+import app.hushh.mesh.PeerId
 import hushh.shared.generated.resources.Res
 import hushh.shared.generated.resources.people_empty_body
 import hushh.shared.generated.resources.people_empty_title
@@ -29,7 +30,7 @@ import hushh.shared.generated.resources.people_status_nearby
 import org.jetbrains.compose.resources.stringResource
 
 @Composable
-fun PeopleScreen(peers: List<Peer>) {
+fun PeopleScreen(peers: List<Peer>, verified: Set<PeerId>) {
     if (peers.isEmpty()) {
         EmptyState(Res.string.people_empty_title, Res.string.people_empty_body)
         return
@@ -43,12 +44,12 @@ fun PeopleScreen(peers: List<Peer>) {
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
-        items(peers, key = { it.id.hex }) { PeerRow(it) }
+        items(peers, key = { it.id.hex }) { PeerRow(it, it.id in verified) }
     }
 }
 
 @Composable
-private fun PeerRow(peer: Peer) {
+private fun PeerRow(peer: Peer, verified: Boolean) {
     Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
         Surface(Modifier.size(44.dp), shape = CircleShape, color = MaterialTheme.colorScheme.surfaceContainerHigh) {
             Box(contentAlignment = Alignment.Center) {
@@ -57,7 +58,13 @@ private fun PeerRow(peer: Peer) {
         }
         Spacer(Modifier.width(14.dp))
         Column {
-            Text(peer.nickname, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(peer.nickname, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                if (verified) {
+                    Spacer(Modifier.width(6.dp))
+                    Shield(16.dp, MaterialTheme.colorScheme.primary)
+                }
+            }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Box(Modifier.size(6.dp).background(MaterialTheme.colorScheme.primary, CircleShape))
                 Spacer(Modifier.width(6.dp))
