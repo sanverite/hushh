@@ -278,7 +278,7 @@ Interface to the rest of the app:
 | Messaging | encrypt to fingerprint; seal for Group; create Group, add or remove member, leave | Noise or Group packet bytes for the Mesh, or "not ready" |
 | Messaging | decrypt packet received for this phone; open Group message | plaintext and the verified sender fingerprint, or dropped; verification challenges and responses, Group invites, key updates and key-sync requests are handled inside Identity and never returned |
 | Messaging, UI | start QR verification; my QR code | **session ready / failed**, **Identity verified**, **Group invite pending**, **Group state changed** |
-| Identity | Messaging's "blocked?" check, given at start | invites and Group state from a blocked fingerprint are dropped silently |
+| Identity | Messaging's "blocked?" check, given at start | Group invites from a blocked fingerprint are dropped silently; updates to a Group already joined still apply |
 
 | Path | Delivery | How |
 |---|---|---|

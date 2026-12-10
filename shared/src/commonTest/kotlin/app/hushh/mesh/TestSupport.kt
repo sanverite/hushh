@@ -142,9 +142,9 @@ class TestMesh(phones: List<TestPhone>, private val edges: List<Pair<Int, Int>>)
     }
 
     /** Rebuilds phone [i] as after an app restart: the same Identity and store, nothing in memory, the same Links. */
-    fun restart(i: Int): TestPhone {
+    fun restart(i: Int, locked: Boolean = false): TestPhone {
         val old = phones[i]
-        phones[i] = TestPhone(old.nickname, old.identity, store = old.store)
+        phones[i] = TestPhone(old.nickname, old.identity, locked, store = old.store)
         wire(i)
         phones[i].tick(now)
         for ((a, b) in edges) if (a == i || b == i) connect(a, b)

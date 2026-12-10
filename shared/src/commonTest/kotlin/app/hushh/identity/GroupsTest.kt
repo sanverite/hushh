@@ -315,4 +315,40 @@ class GroupsTest {
         assertNull(bilal.group(groupId))
         assertNull(mesh.restart(1).group(groupId))
     }
+
+    @Test
+    fun anInviteWaitingForASessionThatFailsIsNotSentLater() = withSodium {
+        val mesh = mesh()
+        val (asha, bilal, _) = mesh.phones
+        // Heard, but locked after a restart, so it answers no handshake.
+        val chen = mesh.restart(2, locked = true)
+        assertNotNull(asha.identityCore.createGroup("Gate 3 crew", listOf(bilal.fingerprint, chen.fingerprint)))
+        mesh.run(11_000)
+        assertTrue(IdentityEvent.SessionFailed(chen.fingerprint) in asha.identityEvents)
+
+        chen.unlock()
+        mesh.run(60_000) // past the handshake rate limit
+        mesh.sendNoise(asha, chen, byteArrayOf(0x01))
+        assertTrue(invited(chen).isEmpty(), "the outbox resends, not Identity")
+    }
+
+    @Test
+    fun aBlockedCoAdminsKeyUpdateStillApplies() = withSodium {
+        val yukiKeys = Identity.generate()
+        val yukiFp = Fingerprint.of(yukiKeys.noisePublicKey)
+        val mesh = TestMesh(
+            listOf(TestPhone("asha", blocked = { it == yukiFp }), TestPhone("xia"), TestPhone("yuki", yukiKeys)),
+            listOf(0 to 1, 0 to 2),
+        )
+        val (asha, xia, yuki) = mesh.phones
+        val groupId = Random.nextBytes(16)
+        val roster = listOf(xia, yuki, asha).map { GroupMember(it.fingerprint, it.identity.signingPublicKey, it.nickname) }
+        val admins = listOf(xia.fingerprint, yuki.fingerprint)
+        fun state(signer: TestPhone, epoch: Long) =
+            GroupState.signed(signer.identity, groupId, "bitchat crew", Random.nextBytes(32), epoch, roster, xia.fingerprint, admins).encode()
+        mesh.sendNoise(xia, asha, byteArrayOf(0x06) + state(xia, 1))
+        asha.identityCore.joinGroup(groupId)
+        mesh.sendNoise(yuki, asha, byteArrayOf(0x07) + state(yuki, 2))
+        assertEquals(2, asha.group(groupId)!!.epoch, "blocking hides a person, not the Group's key")
+    }
 }

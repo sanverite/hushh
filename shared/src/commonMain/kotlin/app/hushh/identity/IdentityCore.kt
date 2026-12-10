@@ -36,7 +36,7 @@ import kotlin.uuid.Uuid
 class IdentityCore(
     private val send: (to: PeerId, type: Int, payload: ByteArray) -> Unit = { _, _, _ -> },
     private val events: (IdentityEvent) -> Unit = {},
-    /** Messaging's "blocked?" check: invites and Group state from these are dropped silently. */
+    /** Messaging's "blocked?" check: Group invites from these are dropped silently. */
     private val blocked: (Fingerprint) -> Boolean = { false },
 ) {
     var me: Me? = null
@@ -89,7 +89,11 @@ class IdentityCore(
     /** Scanned codes waiting for a response: the code and our nonce. */
     private class PendingVerification(val qr: VerificationQr, val nonce: ByteArray, val startedAt: Long)
 
-    /** Noise payloads (challenges, invites) waiting for a session, sent on session ready. */
+    /**
+     * Noise payloads (challenges, invites, key updates) waiting for a handshake in flight, sent on
+     * session ready and dropped if it fails. Memory only: a stopgap until Messaging's outbox (#26)
+     * carries Group state at least once.
+     */
     private val waiting = mutableMapOf<Fingerprint, MutableList<ByteArray>>()
 
     /** The Groups this phone is in, and invites waiting for Join or Decline, by group ID in hex. */
@@ -111,7 +115,7 @@ class IdentityCore(
             val timeout = if (handshake.initiator) INITIATOR_TIMEOUT else RESPONDER_TIMEOUT
             if (now - handshake.startedAt < timeout) continue
             handshakes.remove(peer)
-            if (handshake.initiator) handshake.target?.let { events(IdentityEvent.SessionFailed(it)) }
+            if (handshake.initiator) handshake.target?.let(::sessionFailed)
         }
         for ((fingerprint, pending) in verifications.toList()) {
             if (now - pending.startedAt < VERIFY_TIMEOUT) continue
@@ -312,11 +316,11 @@ class IdentityCore(
 
     /** A Group state from [from], in an invite or a key update; or, in a key update, a key-sync request. */
     private fun receiveGroupPayload(from: Fingerprint, bytes: ByteArray, invite: Boolean) {
-        if (blocked(from)) return
         if (!invite) KeySyncRequest.decode(bytes)?.let { return answerKeySync(from, it) }
         val state = GroupState.decode(bytes)?.takeIf { it.signer == from && validName(it.name.trim()) } ?: return
         val existing = groups[state.groupId.toHex()]
-        if (existing != null) applyState(existing, state) else if (invite) receiveInvite(state)
+        // Blocking drops invites (#60), not updates to a Group already joined, which would lose its key.
+        if (existing != null) applyState(existing, state) else if (invite && !blocked(from)) receiveInvite(state)
     }
 
     /**
@@ -498,7 +502,7 @@ class IdentityCore(
         val me = me ?: return
         if (peer in handshakes) return
         if (!allowed(handshakeTimes, peer, HANDSHAKE_WINDOW, HANDSHAKES_PER_PEER, HANDSHAKES_IN_ALL)) {
-            target?.let { events(IdentityEvent.SessionFailed(it)) }
+            target?.let(::sessionFailed)
             return
         }
         val noise = NoiseHandshake(initiator = true, localStatic = me.identity.noisePrivateKey())
@@ -545,7 +549,13 @@ class IdentityCore(
 
     private fun fail(peer: PeerId, handshake: Handshake) {
         handshakes.remove(peer)
-        handshake.target?.let { events(IdentityEvent.SessionFailed(it)) }
+        handshake.target?.let(::sessionFailed)
+    }
+
+    /** Drops what waited for the session: Messaging's outbox resends, so nothing stale goes out on a later one. */
+    private fun sessionFailed(target: Fingerprint) {
+        waiting.remove(target)
+        events(IdentityEvent.SessionFailed(target))
     }
 
     /** Counts one more event for [peer] in [times] if under both limits for the [window]. */
