@@ -65,11 +65,11 @@ fun PeopleScreen(
         item { NewGroupItem(onNewGroup) }
         if (reachable.isNotEmpty()) {
             item { Section(Res.string.people_section_nearby, reachable.size) }
-            items(reachable, key = { it.fingerprint.hex }) { PersonRow(it, it.nickname in shared, onOpen, onFavourite) }
+            items(reachable, key = { it.fingerprint.hex }) { Person(it, it.nickname in shared, onOpen, onFavourite) }
         }
         if (away.isNotEmpty()) {
             item { Section(Res.string.people_section_favourites, away.size) }
-            items(away, key = { it.fingerprint.hex }) { PersonRow(it, false, onOpen, onFavourite) }
+            items(away, key = { it.fingerprint.hex }) { Person(it, false, onOpen, onFavourite) }
         }
     }
 }
@@ -118,52 +118,12 @@ private fun Section(title: StringResource, count: Int) {
 }
 
 @Composable
-private fun PersonRow(person: Person, showTag: Boolean, onOpen: (Person) -> Unit, onFavourite: (Person, Boolean) -> Unit) {
-    Row(
-        Modifier.fillMaxWidth().clickable { onOpen(person) }.padding(start = 16.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Row(Modifier.weight(1f).alpha(if (person.reachable) 1f else 0.5f), verticalAlignment = Alignment.CenterVertically) {
-            Surface(Modifier.size(44.dp), shape = CircleShape, color = MaterialTheme.colorScheme.surfaceContainerHigh) {
-                Box(contentAlignment = Alignment.Center) {
-                    Text(person.nickname.take(1).uppercase(), style = MaterialTheme.typography.titleMedium)
-                }
-            }
-            Spacer(Modifier.width(14.dp))
-            Column {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(person.nickname, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                    if (showTag) {
-                        Text(
-                            person.tag,
-                            style = MaterialTheme.typography.titleMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                    if (person.verified) {
-                        Spacer(Modifier.width(6.dp))
-                        Shield(16.dp, MaterialTheme.colorScheme.primary)
-                    }
-                }
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    val dot = if (person.reachable) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline
-                    Box(Modifier.size(6.dp).background(dot, CircleShape))
-                    Spacer(Modifier.width(6.dp))
-                    Text(
-                        stringResource(if (person.reachable) Res.string.people_status_nearby else Res.string.people_status_away),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-            }
-        }
-        val label = stringResource(if (person.favourite) Res.string.people_unfavourite else Res.string.people_favourite)
-        IconButton(onClick = { onFavourite(person, !person.favourite) }, Modifier.semantics { contentDescription = label }) {
-            Text(
-                if (person.favourite) "★" else "☆",
-                style = MaterialTheme.typography.titleLarge,
-                color = if (person.favourite) WarningText else MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-    }
+private fun Person(person: Person, showTag: Boolean, onOpen: (Person) -> Unit, onFavourite: (Person, Boolean) -> Unit) {
+    PersonRow(
+        person,
+        stringResource(if (person.reachable) Res.string.people_status_nearby else Res.string.people_status_away),
+        Modifier.clickable { onOpen(person) },
+        showTag = showTag,
+        dot = true,
+    ) { FavouriteStar(person.favourite) { onFavourite(person, it) } }
 }

@@ -103,35 +103,18 @@ fun VerifyScreen(
             Text(stringResource(Res.string.verify_title), style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
             logo()
         }
-        Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(14.dp), color = MaterialTheme.colorScheme.surfaceContainerHigh) {
-            Row(Modifier.padding(4.dp)) {
-                TabButton(stringResource(Res.string.verify_tab_my_code), !scanning, Modifier.weight(1f)) { onTab(false) }
-                TabButton(stringResource(Res.string.verify_tab_scan), scanning, Modifier.weight(1f)) { onTab(true) }
-            }
-        }
+        SegmentedPicker(
+            listOf(false, true),
+            scanning,
+            { stringResource(if (it) Res.string.verify_tab_scan else Res.string.verify_tab_my_code) },
+            onSelect = onTab,
+        )
         Spacer(Modifier.height(24.dp))
         when {
             !scanning -> MyCode(code, nickname, shortCode)
             result == null -> Scan(scanQr, onScanned)
             else -> Result(result, onTryAgain, onBack)
         }
-    }
-}
-
-@Composable
-private fun TabButton(label: String, selected: Boolean, modifier: Modifier, onClick: () -> Unit) {
-    Box(
-        modifier.clip(RoundedCornerShape(10.dp))
-            .background(if (selected) MaterialTheme.colorScheme.background else Color.Transparent)
-            .clickable(onClick = onClick)
-            .padding(vertical = 10.dp),
-        contentAlignment = Alignment.Center,
-    ) {
-        Text(
-            label,
-            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-            color = if (selected) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
-        )
     }
 }
 
@@ -235,16 +218,12 @@ private fun Result(result: VerifyResult, onTryAgain: () -> Unit, onDone: () -> U
             }
         }
         if (result == VerifyResult.NoMatch || result == VerifyResult.ClockWrong) {
-            Button(onClick = onTryAgain, Modifier.fillMaxWidth().height(52.dp), shape = RoundedCornerShape(16.dp)) {
-                Text(stringResource(Res.string.verify_try_again), fontWeight = FontWeight.SemiBold)
-            }
+            PrimaryButton(stringResource(Res.string.verify_try_again), onTryAgain)
             Spacer(Modifier.height(12.dp))
         }
         if (result != VerifyResult.Checking) {
             // "Message <name>" replaces Done here once Direct Messages exist (#26).
-            OutlinedButton(onClick = onDone, Modifier.fillMaxWidth().height(52.dp), shape = RoundedCornerShape(16.dp)) {
-                Text(stringResource(Res.string.verify_done), fontWeight = FontWeight.SemiBold)
-            }
+            SecondaryButton(stringResource(Res.string.verify_done), onDone)
         }
         Spacer(Modifier.height(16.dp))
     }
