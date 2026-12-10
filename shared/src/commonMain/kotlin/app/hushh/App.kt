@@ -45,12 +45,15 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import app.hushh.store.Keystore
-import app.hushh.store.Me
+import app.hushh.identity.Identity
+import app.hushh.identity.IdentityCore
+import app.hushh.identity.Me
+import app.hushh.identity.loadOrCreateMe
+import app.hushh.identity.randomNickname
+import app.hushh.identity.saveMe
 import app.hushh.store.Opened
 import app.hushh.store.SealedStore
-import app.hushh.store.loadOrCreateMe
 import app.hushh.store.openStore
-import app.hushh.store.saveMe
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
@@ -71,12 +74,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import app.hushh.mesh.Identity
-import app.hushh.mesh.LocalPeer
 import app.hushh.mesh.MeshCore
 import app.hushh.mesh.NearbyFeed
 import app.hushh.mesh.RadioCommand
-import app.hushh.mesh.randomNickname
 import com.ionspin.kotlin.crypto.LibsodiumInitializer
 import kotlinx.coroutines.delay
 import kotlin.time.Clock
@@ -120,8 +120,14 @@ private val LightColors = lightColorScheme(
 /** Where the app keeps its sealed store: the platform keystore and a folder. */
 class Storage(val keystore: Keystore, val dirPath: String)
 
-/** The Mesh core, the Nearby feed built from its events, its radio, and where this phone's Identity was loaded from. */
-private class Mesh(val core: MeshCore, val feed: NearbyFeed, val radio: Radio?, val store: SealedStore?, val me: Me)
+/** The Mesh core, the Identity module, the Nearby feed built from the core's events, and the radio. */
+private class Mesh(val core: MeshCore, val identity: IdentityCore, val feed: NearbyFeed, val radio: Radio?) {
+    /** Where this phone's Identity was loaded from, once unlocked. */
+    var store: SealedStore? = null
+
+    /** This phone's Identity and Nickname; null while the keystore can't be read. */
+    var me by mutableStateOf<Me?>(null)
+}
 
 private var started: Mesh? = null
 
@@ -144,21 +150,31 @@ interface Radio {
 typealias StartRadio = (MeshCore, NearbyFeed) -> Radio
 
 /**
- * Loads this phone's Identity and Nickname from the sealed store (creating them on first launch)
- * off the main thread, and starts the Mesh core and the Bluetooth adapter. Without storage, a fresh
- * Identity per process; without an adapter, no radio.
+ * Starts the Mesh core with a locked Identity, and the Bluetooth adapter: until [unlock], the Mesh
+ * relays other Peers' packets but sends nothing of its own. Without an adapter, no radio.
  */
-private suspend fun startMesh(storage: Storage?, startRadio: StartRadio?): Mesh = starting.withLock { started ?: run {
+private suspend fun startMesh(startRadio: StartRadio?): Mesh = starting.withLock { started ?: run {
     LibsodiumInitializer.initialize()
-    val (store, me) = withContext(Dispatchers.Default) { openAndLoad(storage) }
-    val identity = me.identity
-    val self = LocalPeer(me.nickname, identity.noisePublicKey, identity.signingPublicKey)
-    val feed = NearbyFeed(self.peerId, self.nickname)
+    val identity = IdentityCore()
+    val feed = NearbyFeed()
     var radio: Radio? = null
-    val core = MeshCore(self, identity::sign, { sig, data, key -> Identity.verify(sig, data, key) }, radio = { radio?.handle(it) }, events = feed::onEvent)
+    val core = MeshCore(identity::self, identity::sign, identity::verify, radio = { radio?.handle(it) }, events = feed::onEvent)
     radio = startRadio?.invoke(core, feed)
-    Mesh(core, feed, radio, store, me).also { started = it }
+    Mesh(core, identity, feed, radio).also { started = it }
 } }
+
+/**
+ * Unlocks [mesh]'s Identity once the keystore can be read: loads this phone's Identity and Nickname
+ * from the sealed store off the main thread, creating them on first launch. Without storage, a fresh
+ * Identity per process.
+ */
+private suspend fun unlock(mesh: Mesh, storage: Storage?) = starting.withLock {
+    if (mesh.me != null || started !== mesh) return@withLock
+    val (store, me) = withContext(Dispatchers.Default) { openAndLoad(storage) }
+    mesh.store = store
+    mesh.identity.unlock(me)
+    mesh.me = me
+}
 
 /**
  * Panic Wipe (FR-10, ADR-0006). At once, on the calling (main) thread: stops the Mesh, zeroes the
@@ -171,7 +187,7 @@ private suspend fun startMesh(storage: Storage?, startRadio: StartRadio?): Mesh 
 private suspend fun panicWipe(mesh: Mesh, storage: Storage?, onKeysErased: () -> Unit) = starting.withLock {
     started = null
     mesh.radio?.close()
-    mesh.me.identity.erase()
+    mesh.me?.identity?.erase()
     mesh.store?.erase()
     storage?.keystore?.deleteAll()
     onKeysErased()
@@ -195,7 +211,8 @@ fun App(storage: Storage? = null, startRadio: StartRadio? = null) {
         var mesh by remember { mutableStateOf<Mesh?>(null) }
         var erasing by remember { mutableStateOf(false) }
         // Starts the Mesh, and again once a Panic Wipe has deleted every file.
-        LaunchedEffect(erasing) { if (!erasing) mesh = startMesh(storage, startRadio) }
+        LaunchedEffect(erasing) { if (!erasing) mesh = startMesh(startRadio) }
+        LaunchedEffect(mesh) { mesh?.let { unlock(it, storage) } }
         val state = mesh?.feed?.state?.collectAsState()?.value
         val scope = rememberCoroutineScope()
         // Time reaches the core only through tick, about every 100 ms (the core thread comes in #70).
@@ -207,7 +224,8 @@ fun App(storage: Storage? = null, startRadio: StartRadio? = null) {
             }
         }
         // The Nickname shown in Settings. A change is saved at once; announces use it from the next launch.
-        var nickname by remember(mesh) { mutableStateOf(mesh?.me?.nickname ?: "") }
+        val me = mesh?.me
+        var nickname by remember(me) { mutableStateOf(me?.nickname ?: "") }
         var tab by rememberSaveable { mutableStateOf(Tab.Nearby) }
         var holding by remember { mutableStateOf(false) }
         val wipe = wipe@{
@@ -232,19 +250,19 @@ fun App(storage: Storage? = null, startRadio: StartRadio? = null) {
         ) { padding ->
             Box(Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding).imePadding()) {
                 val running = mesh
-                if (running != null && state != null) {
+                if (running != null && me != null && state != null) {
                     when (tab) {
                         Tab.Nearby -> NearbyScreen(
                             state.nearby, state.discoverable, state.keepOpenHint,
                             // Dismissed until the app restarts; remembering it longer waits for settings storage.
                             onDismissKeepOpen = { running.feed.keepOpenHint(false) },
-                            onSend = { running.feed.post(running.core, it) },
+                            onSend = { running.feed.post(running.core, nickname, it) },
                         )
                         Tab.People -> PeopleScreen(state.peers)
                         Tab.Settings -> SettingsScreen(nickname, onPanicWipe = wipe) { new ->
                             nickname = new
                             val store = running.store ?: return@SettingsScreen
-                            scope.launch(Dispatchers.Default) { saveMe(store, Me(running.me.identity, new)) }
+                            scope.launch(Dispatchers.Default) { saveMe(store, Me(me.identity, new)) }
                         }
                     }
                 }

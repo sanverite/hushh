@@ -1,5 +1,8 @@
 package app.hushh.mesh
 
+import app.hushh.identity.Identity
+import app.hushh.identity.IdentityCore
+import app.hushh.identity.Me
 import com.ionspin.kotlin.crypto.LibsodiumInitializer
 import kotlinx.coroutines.test.runTest
 
@@ -17,10 +20,14 @@ fun goldenIdentity() = Identity.fromSeeds(
     signingSeed = ByteArray(32) { it.toByte() },
 )
 
-/** A real Mesh core with its own Identity, the Nearby feed built from its events, and everything it emitted. */
-class TestPhone(nickname: String, val identity: Identity = Identity.generate()) {
+/**
+ * A real Mesh core and Identity module, the Nearby feed built from the core's events, and everything
+ * it emitted. A [locked] phone's keystore can't be read yet, until [unlock].
+ */
+class TestPhone(val nickname: String, val identity: Identity = Identity.generate(), locked: Boolean = false) {
     val self = LocalPeer(nickname, identity.noisePublicKey, identity.signingPublicKey)
-    val feed = NearbyFeed(self.peerId, nickname)
+    val identityCore = IdentityCore()
+    val feed = NearbyFeed()
     val events = mutableListOf<MeshEvent>()
     val sent = mutableListOf<RadioCommand>()
 
@@ -31,9 +38,9 @@ class TestPhone(nickname: String, val identity: Identity = Identity.generate()) 
     var writesDone = true
 
     val core: MeshCore = MeshCore(
-        self,
-        sign = identity::sign,
-        verify = { signature, data, key -> Identity.verify(signature, data, key) },
+        identityCore::self,
+        sign = identityCore::sign,
+        verify = identityCore::verify,
         radio = {
             sent += it
             radio(it)
@@ -41,6 +48,13 @@ class TestPhone(nickname: String, val identity: Identity = Identity.generate()) 
         },
         events = { events += it; feed.onEvent(it) },
     )
+
+    init {
+        if (!locked) unlock()
+    }
+
+    /** The keystore can be read now: the saved Identity reaches the Identity module. */
+    fun unlock() = identityCore.unlock(Me(identity, nickname))
 
     val state get() = feed.state.value
 
@@ -57,7 +71,7 @@ class TestPhone(nickname: String, val identity: Identity = Identity.generate()) 
         core.bytesReceived(link, bytes)
     }
 
-    fun post(text: String) = feed.post(core, text)
+    fun post(text: String) = feed.post(core, nickname, text)
 }
 
 fun Packet.signedBy(identity: Identity) = copy(signature = identity.sign(bytesForSigning()!!))
@@ -67,8 +81,8 @@ val RadioCommand.bytes: ByteArray
     get() = (this as RadioCommand.Write).bytes
 
 /** Phones wired along [edges]; phone i reaches phone j on its Link "i-j", so no two phones share a Link ID. */
-class TestMesh(size: Int, edges: List<Pair<Int, Int>>) {
-    val phones = List(size) { TestPhone("phone-$it") }
+class TestMesh(size: Int, edges: List<Pair<Int, Int>>, locked: Set<Int> = emptySet()) {
+    val phones = List(size) { TestPhone("phone-$it", locked = it in locked) }
 
     init {
         phones.forEachIndexed { i, phone ->

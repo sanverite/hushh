@@ -9,8 +9,8 @@ import kotlinx.coroutines.flow.update
  * Builds what the Nearby and People screens show from the Mesh core's events.
  * A stand-in until Messaging takes Nearby over (#62). Memory only.
  */
-class NearbyFeed(private val selfId: PeerId, nickname: String) {
-    private val _state = MutableStateFlow(MeshState(nickname))
+class NearbyFeed {
+    private val _state = MutableStateFlow(MeshState())
     val state: StateFlow<MeshState> = _state.asStateFlow()
 
     /** Every Nickname heard, so a post still shows its sender after the Peer is gone. */
@@ -41,11 +41,12 @@ class NearbyFeed(private val selfId: PeerId, nickname: String) {
         _state.update { it.copy(keepOpenHint = show) }
     }
 
-    /** Posts [text] to Nearby through [core] and shows it in our own feed. */
-    fun post(core: MeshCore, text: String) {
-        if (text.isBlank() || text.length > MAX_MESSAGE_LENGTH) return
-        val packet = core.sendBroadcast(Packet.TYPE_MESSAGE, text.encodeToByteArray()) ?: return
-        add(NearbyMessage(selfId, _state.value.nickname, text, packet.timestamp, isMine = true))
+    /** Posts [text] to Nearby through [core] as [nickname], shows it in our own feed and returns it; null if not sent. */
+    fun post(core: MeshCore, nickname: String, text: String): Packet? {
+        if (text.isBlank() || text.length > MAX_MESSAGE_LENGTH) return null
+        val packet = core.sendBroadcast(Packet.TYPE_MESSAGE, text.encodeToByteArray()) ?: return null
+        add(NearbyMessage(PeerId(packet.senderId), nickname, text, packet.timestamp, isMine = true))
+        return packet
     }
 
     private fun receive(packet: Packet) {
@@ -71,7 +72,6 @@ class NearbyFeed(private val selfId: PeerId, nickname: String) {
 
 /** What the UI shows. */
 data class MeshState(
-    val nickname: String,
     val nearby: List<NearbyMessage> = emptyList(),
     val peers: List<Peer> = emptyList(),
     val peerCount: Int = 0,

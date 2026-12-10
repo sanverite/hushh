@@ -11,10 +11,12 @@ import kotlin.random.Random
  * Out: [RadioCommand]s to [radio] and [MeshEvent]s to [events].
  *
  * It never reads the clock (time arrives only through [tick]) and holds no private key: it signs
- * and verifies through the functions it is given (ADR-0005). Not thread-safe: call it from one thread.
+ * and verifies through the functions it is given (ADR-0005). [self] is null while the Identity is
+ * locked: the core then relays other Peers' packets but sends nothing of its own, and announces on
+ * the first [tick] after it unlocks. Not thread-safe: call it from one thread.
  */
 class MeshCore(
-    private val self: LocalPeer,
+    private val self: () -> LocalPeer?,
     private val sign: (data: ByteArray) -> ByteArray,
     private val verify: (signature: ByteArray, data: ByteArray, signingKey: ByteArray) -> Boolean,
     private val radio: (RadioCommand) -> Unit,
@@ -89,10 +91,18 @@ class MeshCore(
 
     private var reachable = emptyMap<PeerId, String>()
     private var nextAnnounceAt = 0L
+    private var wasLocked = true
+
+    /** This phone's Peer ID, or null while the Identity is locked. */
+    private val ownId: PeerId? get() = self()?.peerId
 
     /** Advances time: sends Relays and the announce when due, and drops Peers that went silent. */
     fun tick(now: Long) {
         this.now = now
+        if (wasLocked && self() != null) {
+            wasLocked = false
+            nextAnnounceAt = now
+        }
         timeOutConnects()
         dropStalledLinks()
         relayTokens.entries.removeAll { (_, bucket) -> tokens(bucket) >= RELAY_BURST }
@@ -261,7 +271,7 @@ class MeshCore(
      */
     private fun priorityOf(packet: Packet): Int {
         val type = if (packet.type == Packet.TYPE_FRAGMENT) packet.fragmentOriginalType() ?: packet.type else packet.type
-        val own = PeerId(packet.senderId) == self.peerId
+        val own = PeerId(packet.senderId) == ownId
         return when {
             type == Packet.TYPE_ANNOUNCE || (type == TYPE_NOISE_HANDSHAKE && own) -> SendQueue.PRIORITY_CONTROL
             type == TYPE_NOISE_HANDSHAKE || type == TYPE_NOISE_ENCRYPTED || type == Packet.TYPE_GROUP_MESSAGE -> SendQueue.PRIORITY_PRIVATE
@@ -301,7 +311,7 @@ class MeshCore(
 
     private fun receive(linkId: String, packet: Packet) {
         val sender = PeerId(packet.senderId)
-        if (sender == self.peerId) return
+        if (sender == ownId) return
         if (packet.type !in BITCHAT_TYPES) return
         // A reply to our sync request may be hours old, but never from the future.
         val solicited = packet.isRsr && packet.ttl == 0 && syncAskedAt[linkId]?.let { now - it <= SYNC_REPLY_WITHIN } == true
@@ -332,7 +342,7 @@ class MeshCore(
             val signingKey = peers[sender]?.signingKey
             if (signingKey != null && !hasValidSignature(packet, signingKey)) return
             verified = signingKey != null
-            val forMe = packet.recipientId?.let { PeerId(it) } == self.peerId
+            val forMe = ownId != null && packet.recipientId?.let { PeerId(it) } == ownId
             // Only what Messaging handles goes up: Noise packets for this phone, and Nearby posts.
             val deliver = (forMe && packet.type in NOISE_TYPES) || (packet.type == Packet.TYPE_MESSAGE && packet.isBroadcast())
             if (verified && deliver) {
@@ -359,15 +369,16 @@ class MeshCore(
     private fun reassemble(linkId: String, fragment: Packet) {
         val claimedType = fragment.fragmentOriginalType() ?: return
         // Another Peer's directed packet could never be delivered here, so it isn't worth the memory.
-        val forMe = fragment.recipientId?.let { PeerId(it) } == self.peerId
+        val forMe = ownId != null && fragment.recipientId?.let { PeerId(it) } == ownId
         if (claimedType !in REASSEMBLED_TYPES || !(forMe || fragment.isBroadcast())) return
         val packet = Packet.decode(fragments.add(fragment, now) ?: return) ?: return
         if (packet.type == claimedType) receive(linkId, packet.copy(ttl = 0))
     }
 
-    /** Signs a broadcast of [type] carrying [payload], sends it on the Links [linksFor] picks and returns it. */
+    /** Signs a broadcast of [type] carrying [payload], sends it on the Links [linksFor] picks and returns it; null while locked. */
     fun sendBroadcast(type: Int, payload: ByteArray): Packet? {
-        val packet = signed(Packet(type, self.peerId.toBytes(), now, payload)) ?: return null
+        val from = ownId ?: return null
+        val packet = signed(Packet(type, from.toBytes(), now, payload)) ?: return null
         val bytes = packet.encode() ?: return null
         val id = packet.id().toHex()
         seen.add(id, now)
@@ -381,11 +392,12 @@ class MeshCore(
      * `requestSync`, never relayed); it sends back the ones we lack.
      */
     private fun askForMissedBroadcasts() {
+        val from = ownId ?: return
         if (linkPeers.isEmpty()) return
         val request = SyncRequest.of(catchUp.fresh(now).map { it.id to it.packet.timestamp }).encode()
         for (link in sendingLinks(except = null)) {
             val peer = linkPeers[link] ?: continue
-            val packet = signed(Packet(Packet.TYPE_REQUEST_SYNC, self.peerId.toBytes(), now, request, ttl = 0, recipientId = peer.toBytes()))
+            val packet = signed(Packet(Packet.TYPE_REQUEST_SYNC, from.toBytes(), now, request, ttl = 0, recipientId = peer.toBytes()))
             enqueue(link, SendQueue.PRIORITY_PRIVATE, listOf(packet?.encode() ?: continue))
             syncAskedAt[link] = now
         }
@@ -413,12 +425,13 @@ class MeshCore(
      * Signs [payload] of [type] for the Peer [to], sends it and returns it. It goes on the Peer's Link
      * if there is one, else along the [shortestPath] (as a v2 packet), else on every Link. With no
      * Link it is held for [HOLD_FOR] and sent on the first Link that comes up. Like everything sent,
-     * it goes as fragments on a Link it doesn't fit in one write.
+     * it goes as fragments on a Link it doesn't fit in one write. Null while locked.
      */
     fun sendToPeer(to: PeerId, type: Int, payload: ByteArray): Packet? {
+        val from = ownId ?: return null
         val route = if (links.isEmpty() || to in linkPeers.values || !routeAllowed(to)) null else shortestPath(to)
         if (route != null) routedSendsAwaitingReply.getOrPut(to) { now }
-        val unsigned = Packet(type, self.peerId.toBytes(), now, payload, recipientId = to.toBytes())
+        val unsigned = Packet(type, from.toBytes(), now, payload, recipientId = to.toBytes())
         val packet = signed(
             if (route == null) unsigned else unsigned.copy(version = 2, route = route.map { it.toBytes() }),
         ) ?: return null
@@ -431,9 +444,10 @@ class MeshCore(
     }
 
     private fun announcePacket(): ByteArray? {
+        val me = self() ?: return null
         val neighbours = linkPeers.values.distinct()
-        val payload = Announcement(self.nickname, self.noisePublicKey, self.signingPublicKey, neighbours).encode() ?: return null
-        return signed(Packet(Packet.TYPE_ANNOUNCE, self.peerId.toBytes(), now, payload))?.encode()
+        val payload = Announcement(me.nickname, me.noisePublicKey, me.signingPublicKey, neighbours).encode() ?: return null
+        return signed(Packet(Packet.TYPE_ANNOUNCE, me.peerId.toBytes(), now, payload))?.encode()
     }
 
     private fun signed(packet: Packet): Packet? {
@@ -456,7 +470,7 @@ class MeshCore(
     private fun receiveAnnounce(linkId: String, packet: Packet): Boolean {
         val announcement = Announcement.decode(packet.payload) ?: return false
         val peerId = PeerId(packet.senderId)
-        if (Identity.peerIdOf(announcement.noisePublicKey) != peerId) return false
+        if (PeerId.of(announcement.noisePublicKey) != peerId) return false
         val pinned = peers[peerId]?.signingKey
         if (pinned != null && !pinned.contentEquals(announcement.signingPublicKey)) return false
         if (!hasValidSignature(packet, announcement.signingPublicKey)) return false
@@ -480,7 +494,7 @@ class MeshCore(
      */
     private fun scheduleRelay(id: String, fromLink: String, packet: Packet) {
         if (packet.type == Packet.TYPE_REQUEST_SYNC) return // link-local in bitchat
-        if (packet.recipientId?.let { PeerId(it) } == self.peerId) return
+        if (ownId != null && packet.recipientId?.let { PeerId(it) } == ownId) return
         var ttl = minOf(packet.ttl, Packet.TTL)
         if (ttl <= 1) return
         val bucketed = packet.isBroadcast() && packet.type != Packet.TYPE_ANNOUNCE && packet.type != Packet.TYPE_FRAGMENT
@@ -576,9 +590,10 @@ class MeshCore(
         val recipient = PeerId(packet.recipientId!!)
         val route = packet.route.map { PeerId(it) }
         if (route.isEmpty()) return recipient
-        val at = route.indexOf(self.peerId)
+        val me = ownId
+        val at = if (me == null) -1 else route.indexOf(me)
         return when {
-            at == -1 -> if (PeerId(packet.senderId) == self.peerId) route.first() else recipient
+            at == -1 -> if (me != null && PeerId(packet.senderId) == me) route.first() else recipient
             at == route.lastIndex -> recipient
             else -> route[at + 1]
         }
@@ -628,21 +643,22 @@ class MeshCore(
      * Peers that decode v2 packets. Returns the hops between us and [to], or null.
      */
     private fun shortestPath(to: PeerId): List<PeerId>? {
+        val me = ownId ?: return null
         fun neighboursOf(peer: PeerId): Set<PeerId> = when (peer) {
-            self.peerId -> linkPeers.values.toSet()
+            me -> linkPeers.values.toSet()
             else -> peers[peer]?.takeIf { now - it.lastHeard <= REACHABLE_FOR }?.neighbours.orEmpty()
         }
         val cameFrom = mutableMapOf<PeerId, PeerId>()
-        var frontier = listOf(self.peerId)
+        var frontier = listOf(me)
         repeat(MAX_ROUTE_HOPS + 1) {
             frontier = frontier.flatMap { from ->
                 neighboursOf(from).filter { next ->
-                    next != self.peerId && next !in cameFrom && peers[next]?.speaksV2(now) == true &&
+                    next != me && next !in cameFrom && peers[next]?.speaksV2(now) == true &&
                         from in neighboursOf(next) && cameFrom.put(next, from) == null
                 }
             }
             if (to in cameFrom) {
-                return generateSequence(cameFrom[to]) { cameFrom[it] }.takeWhile { it != self.peerId }.toList().reversed()
+                return generateSequence(cameFrom[to]) { cameFrom[it] }.takeWhile { it != me }.toList().reversed()
             }
         }
         return null
@@ -771,7 +787,7 @@ class LocalPeer(
     val noisePublicKey: ByteArray,
     val signingPublicKey: ByteArray,
 ) {
-    val peerId: PeerId = Identity.peerIdOf(noisePublicKey)
+    val peerId: PeerId = PeerId.of(noisePublicKey)
 }
 
 /** What the Mesh core asks the radio adapter to do. */
