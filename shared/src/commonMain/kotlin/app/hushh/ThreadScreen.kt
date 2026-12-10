@@ -100,7 +100,7 @@ fun ThreadScreen(
             contentPadding = androidx.compose.foundation.layout.PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            if (!person.verified) item { UnverifiedBanner(onVerify) }
+            if (!person.verified) item { WarningBanner(stringResource(Res.string.thread_unverified_banner), stringResource(Res.string.thread_verify), onVerify) }
             item { LockNote() }
             items(messages, key = { it.id }) { Bubble(it, person.nickname) }
         }
@@ -179,19 +179,19 @@ private fun Header(person: Person, blocked: Boolean, onBack: () -> Unit, onFavou
 }
 
 @Composable
-private fun UnverifiedBanner(onVerify: () -> Unit) {
+internal fun WarningBanner(text: String, action: String, onAction: () -> Unit) {
     Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(12.dp), color = WarningText.copy(alpha = 0.18f)) {
         Column(Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp)) {
-            Text("⚠  " + stringResource(Res.string.thread_unverified_banner), style = MaterialTheme.typography.bodyMedium)
-            TextButton(onClick = onVerify) {
-                Text(stringResource(Res.string.thread_verify), color = WarningText, fontWeight = FontWeight.SemiBold)
+            Text("⚠  $text", style = MaterialTheme.typography.bodyMedium)
+            TextButton(onClick = onAction) {
+                Text(action, color = WarningText, fontWeight = FontWeight.SemiBold)
             }
         }
     }
 }
 
 @Composable
-private fun LockNote() {
+internal fun LockNote() {
     Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(8.dp), color = MaterialTheme.colorScheme.surfaceContainer) {
         Text(
             "🔒  " + stringResource(Res.string.thread_lock, stringResource(Res.string.thread_period_24h)),

@@ -51,6 +51,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import app.hushh.store.Keystore
 import app.hushh.identity.Fingerprint
+import app.hushh.identity.Group
 import app.hushh.identity.Identity
 import app.hushh.identity.IdentityCore
 import app.hushh.identity.IdentityEvent
@@ -87,12 +88,16 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.currentStateAsState
 import app.hushh.mesh.MeshCore
 import app.hushh.messaging.Messaging
+import app.hushh.messaging.MessagingState
+import app.hushh.mesh.toHex
 import app.hushh.mesh.RadioCommand
 import com.ionspin.kotlin.crypto.LibsodiumInitializer
 import kotlinx.coroutines.delay
 import kotlin.time.Clock
 import hushh.shared.generated.resources.Res
 import hushh.shared.generated.resources.app_logo_letter
+import hushh.shared.generated.resources.group_invited
+import hushh.shared.generated.resources.group_members
 import hushh.shared.generated.resources.nearby_count
 import hushh.shared.generated.resources.notification_new_message
 import hushh.shared.generated.resources.panic_erasing_body
@@ -314,6 +319,10 @@ fun App(storage: Storage? = null, scanQr: ScanQr? = null, notifications: Notific
         var scanning by rememberSaveable { mutableStateOf(false) }
         // The Direct Message conversation open, by the other person's fingerprint.
         var thread by rememberSaveable { mutableStateOf<String?>(null) }
+        // The Group (or invite) open, by group ID in hex; its info screen; picking people for a new Group or to add.
+        var group by rememberSaveable { mutableStateOf<String?>(null) }
+        var groupInfo by rememberSaveable { mutableStateOf(false) }
+        var picking by rememberSaveable { mutableStateOf<Picking?>(null) }
         // This phone's code, made again every minute so it is always well inside bitchat's ± 5 min.
         val code by produceState<String?>(null, mesh, me) {
             while (true) {
@@ -330,6 +339,9 @@ fun App(storage: Storage? = null, scanQr: ScanQr? = null, notifications: Notific
                     tab = Tab.Nearby
                     verifying = false
                     thread = null
+                    group = null
+                    groupInfo = false
+                    picking = null
                 }
                 erasing = false
             }
@@ -356,6 +368,76 @@ fun App(storage: Storage? = null, scanQr: ScanQr? = null, notifications: Notific
                     logo = { PanicLogo(holding, { holding = it }, wipe) },
                 )
                 if (holding) HoldHint(Modifier.align(Alignment.TopCenter).statusBarsPadding())
+            }
+            return@MaterialTheme
+        }
+        if (running != null && me != null && state != null && (picking != null || group != null)) {
+            val mine = Fingerprint.of(me.identity.noisePublicKey)
+            val openGroup = state.groups.find { it.id.toHex() == group }
+            fun view(g: Group) = GroupView(
+                g,
+                g.members.map { member -> running.messaging.person(member.fingerprint).let { if (it.nickname.isEmpty()) it.copy(nickname = member.nickname) else it } },
+                mine,
+                g.creator == mine,
+            )
+            val back = {
+                when {
+                    picking != null -> picking = null
+                    groupInfo -> groupInfo = false
+                    else -> group = null
+                }
+            }
+            NavigationBackHandler(rememberNavigationEventState(NavigationEventInfo.None), onBackCompleted = back)
+            Box(Modifier.fillMaxSize().navigationBarsPadding().imePadding()) {
+                val invite = state.invites.find { it.groupId.toHex() == group }
+                when {
+                    picking != null -> {
+                        val already = openGroup?.members?.map { it.fingerprint }.orEmpty()
+                        PickPeopleScreen(
+                            state.people.filter { it.fingerprint !in already },
+                            alreadyIn = if (picking == Picking.Add) already.size else 1,
+                            newGroup = picking == Picking.New,
+                            onBack = back,
+                        ) { name, picked ->
+                            if (picking == Picking.New) {
+                                running.messaging.createGroup(name, picked)?.let { group = it.toHex() }
+                            } else if (openGroup != null) {
+                                picked.forEach { running.messaging.addMember(openGroup.id, it) }
+                            }
+                            picking = null
+                        }
+                    }
+                    openGroup != null && groupInfo -> GroupInfoScreen(
+                        view(openGroup), back,
+                        onAdd = { picking = Picking.Add },
+                        onRemove = { running.messaging.removeMember(openGroup.id, it) },
+                        onLeave = {
+                            running.messaging.leaveGroup(openGroup.id)
+                            groupInfo = false
+                            group = null
+                        },
+                    )
+                    openGroup != null -> GroupThreadScreen(
+                        view(openGroup),
+                        state.groupChats[group]?.messages.orEmpty(),
+                        onBack = back,
+                        onInfo = { groupInfo = true },
+                        onSeen = { running.messaging.groupSeen(openGroup.id) },
+                        onSend = { running.messaging.sendGroup(openGroup.id, it) },
+                    )
+                    invite != null -> GroupInviteScreen(
+                        invite.name, invite.state.members.size,
+                        from = running.messaging.person(invite.from).nickname.ifEmpty { invite.state.members.find { it.fingerprint == invite.from }?.nickname.orEmpty() },
+                        onBack = back,
+                        onJoin = { running.messaging.joinGroup(invite.groupId) },
+                        onDecline = {
+                            running.messaging.declineGroup(invite.groupId)
+                            group = null
+                        },
+                    )
+                    // Left, removed or declined meanwhile.
+                    else -> LaunchedEffect(Unit) { group = null }
+                }
             }
             return@MaterialTheme
         }
@@ -399,9 +481,13 @@ fun App(storage: Storage? = null, scanQr: ScanQr? = null, notifications: Notific
                             },
                             onSend = { running.messaging.post(it) },
                         )
-                        Tab.People -> PeopleScreen(state.people, onOpen = { thread = it.fingerprint.hex }) { person, favourite ->
-                            running.messaging.setFavourite(person.fingerprint, favourite)
-                        }
+                        Tab.People -> PeopleScreen(
+                            groupRows(state),
+                            state.people,
+                            onOpenGroup = { group = it.id },
+                            onNewGroup = { picking = Picking.New },
+                            onOpen = { thread = it.fingerprint.hex },
+                        ) { person, favourite -> running.messaging.setFavourite(person.fingerprint, favourite) }
                         Tab.Settings -> SettingsScreen(nickname, onVerify = { verifying = true }, onPanicWipe = wipe) { new ->
                             nickname = new
                             val store = running.store ?: return@SettingsScreen
@@ -413,6 +499,22 @@ fun App(storage: Storage? = null, scanQr: ScanQr? = null, notifications: Notific
             }
         }
     }
+}
+
+private enum class Picking { New, Add }
+
+/** People's Groups section: invites first, then Groups, with a dot for unread messages or an invite. */
+@Composable
+private fun groupRows(state: MessagingState): List<GroupRow> {
+    val invites = state.invites.map { invite ->
+        val from = invite.state.members.find { it.fingerprint == invite.from }?.nickname.orEmpty()
+        GroupRow(invite.groupId.toHex(), invite.name, stringResource(Res.string.group_invited, from), dot = true, invite = true)
+    }
+    val groups = state.groups.map { group ->
+        val id = group.id.toHex()
+        GroupRow(id, group.name, stringResource(Res.string.group_members, group.members.size), dot = state.groupChats[id]?.unread == true, invite = false)
+    }
+    return invites + groups
 }
 
 /** Shown while the logo is held: the wipe happens unless they let go. */

@@ -27,6 +27,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import app.hushh.messaging.Person
 import hushh.shared.generated.resources.Res
+import hushh.shared.generated.resources.group_new
+import hushh.shared.generated.resources.groups_section
 import hushh.shared.generated.resources.people_empty_body
 import hushh.shared.generated.resources.people_empty_title
 import hushh.shared.generated.resources.people_favourite
@@ -38,16 +40,29 @@ import hushh.shared.generated.resources.people_unfavourite
 import org.jetbrains.compose.resources.StringResource
 import org.jetbrains.compose.resources.stringResource
 
-/** People: everyone reachable now, then Favourites who are away, greyed. */
+/** A row in People's Groups section: a Group, or an invite waiting for Join. */
+class GroupRow(val id: String, val name: String, val detail: String, val dot: Boolean, val invite: Boolean)
+
+/** People: Groups and invites, everyone reachable now, then Favourites who are away, greyed. */
 @Composable
-fun PeopleScreen(people: List<Person>, onOpen: (Person) -> Unit, onFavourite: (Person, Boolean) -> Unit) {
-    if (people.isEmpty()) {
+fun PeopleScreen(
+    groups: List<GroupRow>,
+    people: List<Person>,
+    onOpenGroup: (GroupRow) -> Unit,
+    onNewGroup: () -> Unit,
+    onOpen: (Person) -> Unit,
+    onFavourite: (Person, Boolean) -> Unit,
+) {
+    if (people.isEmpty() && groups.isEmpty()) {
         EmptyState(Res.string.people_empty_title, Res.string.people_empty_body)
         return
     }
     val (reachable, away) = people.partition { it.reachable }
     val shared = reachable.groupBy { it.nickname }.filterValues { it.size > 1 }.keys
     LazyColumn {
+        item { Section(Res.string.groups_section, groups.size) }
+        items(groups, key = { "group-" + it.id }) { GroupItem(it, onOpenGroup) }
+        item { NewGroupItem(onNewGroup) }
         if (reachable.isNotEmpty()) {
             item { Section(Res.string.people_section_nearby, reachable.size) }
             items(reachable, key = { it.fingerprint.hex }) { PersonRow(it, it.nickname in shared, onOpen, onFavourite) }
@@ -56,6 +71,39 @@ fun PeopleScreen(people: List<Person>, onOpen: (Person) -> Unit, onFavourite: (P
             item { Section(Res.string.people_section_favourites, away.size) }
             items(away, key = { it.fingerprint.hex }) { PersonRow(it, false, onOpen, onFavourite) }
         }
+    }
+}
+
+@Composable
+private fun GroupItem(row: GroupRow, onOpen: (GroupRow) -> Unit) {
+    Row(Modifier.fillMaxWidth().clickable { onOpen(row) }.padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+        GroupIcon(MaterialTheme.colorScheme.surfaceContainerHigh)
+        Spacer(Modifier.width(14.dp))
+        Column(Modifier.weight(1f)) {
+            Text(row.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+            Text(
+                row.detail,
+                style = MaterialTheme.typography.bodySmall,
+                color = if (row.invite) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        if (row.dot) Box(Modifier.size(10.dp).background(MaterialTheme.colorScheme.primary, CircleShape))
+    }
+}
+
+@Composable
+private fun NewGroupItem(onNewGroup: () -> Unit) {
+    Row(Modifier.fillMaxWidth().clickable(onClick = onNewGroup).padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+        GroupIcon(MaterialTheme.colorScheme.secondaryContainer)
+        Spacer(Modifier.width(14.dp))
+        Text(stringResource(Res.string.group_new), style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary)
+    }
+}
+
+@Composable
+private fun GroupIcon(color: androidx.compose.ui.graphics.Color) {
+    Surface(Modifier.size(44.dp), shape = CircleShape, color = color) {
+        Box(contentAlignment = Alignment.Center) { Text("👥", style = MaterialTheme.typography.titleMedium) }
     }
 }
 

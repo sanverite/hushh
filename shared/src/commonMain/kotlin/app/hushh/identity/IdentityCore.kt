@@ -268,6 +268,18 @@ class IdentityCore(
         return true
     }
 
+    /**
+     * The current state of a Group this phone made, as an invite or a key update, for Messaging's
+     * outbox to send again to a member who was away. Signing is deterministic, so it is the state
+     * that was sent first. Null if this phone didn't make the Group.
+     */
+    fun groupStatePayload(groupId: ByteArray, invite: Boolean): ByteArray? {
+        val me = me ?: return null
+        val group = ownGroup(groupId) ?: return null
+        val state = GroupState.signed(me.identity, group.id, group.name, group.key, group.epoch, group.members, group.creator, group.admins)
+        return byteArrayOf((if (invite) GROUP_INVITE else GROUP_KEY_UPDATE).toByte()) + state.encode()
+    }
+
     /** Only the creator changes a hushh Group (FR-14). */
     private fun ownGroup(groupId: ByteArray) = groups[groupId.toHex()]?.takeIf { it.creator == mine }
 

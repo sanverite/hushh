@@ -1,6 +1,7 @@
 package app.hushh.messaging
 
 import app.hushh.identity.Fingerprint
+import app.hushh.identity.Group
 import app.hushh.identity.IdentityCore
 import app.hushh.identity.IdentityEvent
 import app.hushh.mesh.MeshCore
@@ -9,6 +10,7 @@ import app.hushh.mesh.Packet
 import app.hushh.mesh.Peer
 import app.hushh.mesh.PeerId
 import app.hushh.mesh.decodeUtf8OrNull
+import app.hushh.mesh.toHex
 import app.hushh.store.SealedStore
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -51,6 +53,15 @@ class Messaging(private val mesh: MeshCore, private val identity: IdentityCore, 
      */
     private val attempts = mutableMapOf<String, Pair<Int, Long>>()
 
+    /** Group conversations, by group ID in hex. Each is one stored record. */
+    private val groupChats = mutableMapOf<String, GroupChat>()
+
+    /**
+     * Invites and key updates still to reach a member (FR-14): sent again on Peer reachable and
+     * session ready, until a newer state replaces them or the member sends at that epoch. Stored.
+     */
+    private val deliveries = mutableListOf<GroupDelivery>()
+
     /** Blocked people, by fingerprint (FR-8). */
     private val blocks = mutableSetOf<Fingerprint>()
 
@@ -65,10 +76,11 @@ class Messaging(private val mesh: MeshCore, private val identity: IdentityCore, 
         for (favourite in records[FAVOURITES]?.let(::decodeFavourites).orEmpty()) favourites[Fingerprint(favourite.fingerprint)] = favourite.addedAt
         records[BLOCKS]?.let { decode(ListSerializer(String.serializer()), it) }?.forEach { blocks += Fingerprint(it) }
         for ((name, bytes) in records) {
-            if (!name.startsWith("$CONVERSATION-")) continue
-            val conversation = decode(Conversation.serializer(), bytes) ?: continue
-            conversations[conversation.fingerprint] = conversation
+            if (name.startsWith("$CONVERSATION-")) decode(Conversation.serializer(), bytes)?.let { conversations[it.fingerprint] = it }
+            if (name.startsWith("$GROUP_CHAT-")) decode(GroupChat.serializer(), bytes)?.let { groupChats[it.id] = it }
         }
+        records[DELIVERIES]?.let { decode(ListSerializer(GroupDelivery.serializer()), it) }?.let { deliveries += it }
+        refreshGroups()
         _state.update { it.copy(nearbyNoticeSeen = settings.nearbyNoticeSeen, conversations = conversations.toMap(), blocked = blocks.toSet()) }
         refreshPeople()
     }
@@ -88,6 +100,7 @@ class Messaging(private val mesh: MeshCore, private val identity: IdentityCore, 
                 identity.fingerprintOf(event.peer.id)?.let { reachable ->
                     // Back in range: pending messages go now, with the schedule started again.
                     pending(reachable).forEach { attempts.remove(it.id) }
+                    deliver(reachable)
                 }
                 _state.update { state ->
                     state.copy(peers = (state.peers.filter { it.id != event.peer.id } + event.peer).sortedBy { it.nickname })
@@ -100,10 +113,10 @@ class Messaging(private val mesh: MeshCore, private val identity: IdentityCore, 
             }
             is MeshEvent.PeerCount -> _state.update { it.copy(peerCount = event.count) }
             is MeshEvent.Radio -> _state.update { it.copy(radioOn = event.on) }
-            is MeshEvent.PacketReceived -> if (event.packet.type == Packet.TYPE_NOISE_ENCRYPTED) {
-                identity.decrypt(event.packet)?.let { receiveDirect(it.from, it.plaintext) }
-            } else {
-                receive(event.packet)
+            is MeshEvent.PacketReceived -> when (event.packet.type) {
+                Packet.TYPE_NOISE_ENCRYPTED -> identity.decrypt(event.packet)?.let { receiveDirect(it.from, it.plaintext) }
+                Packet.TYPE_GROUP_MESSAGE -> receiveGroup(event.packet)
+                else -> receive(event.packet)
             }
             is MeshEvent.PeerAnnounced -> {}
         }
@@ -112,8 +125,12 @@ class Messaging(private val mesh: MeshCore, private val identity: IdentityCore, 
     fun onIdentityEvent(event: IdentityEvent) {
         when (event) {
             is IdentityEvent.Verified -> refreshPeople()
-            // Messages that waited for the handshake go now.
-            is IdentityEvent.SessionReady -> pending(event.fingerprint).forEach { attempt(event.fingerprint, it) }
+            // Messages, invites and key updates that waited for the handshake go now.
+            is IdentityEvent.SessionReady -> {
+                pending(event.fingerprint).forEach { attempt(event.fingerprint, it) }
+                deliver(event.fingerprint)
+            }
+            is IdentityEvent.GroupInvitePending, is IdentityEvent.GroupStateChanged -> refreshGroups()
             else -> {}
         }
     }
@@ -135,6 +152,139 @@ class Messaging(private val mesh: MeshCore, private val identity: IdentityCore, 
         }
         if (reachable(to)) attempt(to, message)
         return message
+    }
+
+    /**
+     * Creates a Group of this phone and [members] (2 to 63 people this phone knows) and invites
+     * them, through the outbox. Returns the group ID, or null.
+     */
+    fun createGroup(name: String, members: List<Fingerprint>): ByteArray? {
+        val id = identity.createGroup(name, members) ?: return null
+        queueDeliveries(id, invited = members.toSet())
+        refreshGroups()
+        return id
+    }
+
+    fun joinGroup(groupId: ByteArray) {
+        identity.joinGroup(groupId)
+        refreshGroups()
+    }
+
+    /** Declines an invite: nothing is sent. */
+    fun declineGroup(groupId: ByteArray) {
+        identity.declineGroup(groupId)
+        refreshGroups()
+    }
+
+    /** Leaves a Group, as any member may: it and its messages are forgotten, and nothing is sent. */
+    fun leaveGroup(groupId: ByteArray) {
+        identity.leaveGroup(groupId)
+        forgetGroup(groupId.toHex())
+    }
+
+    /** The creator adds someone: an invite to them and a key update to the rest, through the outbox. */
+    fun addMember(groupId: ByteArray, member: Fingerprint): Boolean {
+        if (!identity.addMember(groupId, member)) return false
+        queueDeliveries(groupId, invited = setOf(member))
+        refreshGroups()
+        return true
+    }
+
+    /** The creator removes someone: a new key for the rest, through the outbox. They see nothing new. */
+    fun removeMember(groupId: ByteArray, member: Fingerprint): Boolean {
+        if (!identity.removeMember(groupId, member)) return false
+        queueDeliveries(groupId, invited = emptySet())
+        refreshGroups()
+        return true
+    }
+
+    /** Sends a Group message, broadcast and sealed with the Group's key; it shows as sent ✓. Null if not a member or not valid. */
+    fun sendGroup(groupId: ByteArray, text: String): GroupMessage? {
+        val me = identity.me ?: return null
+        if (text.isBlank() || bytesLeft(text) < 0) return null
+        val sealed = identity.sealGroupMessage(groupId, text) ?: return null
+        mesh.sendBroadcast(Packet.TYPE_GROUP_MESSAGE, sealed) ?: return null
+        val message = GroupMessage(Uuid.random().toString(), null, me.nickname, text, now)
+        saveGroupChat(groupId.toHex(), unread = false) { it + message }
+        return message
+    }
+
+    /** The Group thread is on screen: its unread dot goes. */
+    fun groupSeen(groupId: ByteArray) {
+        val id = groupId.toHex()
+        if (groupChats[id]?.unread == true) saveGroupChat(id, unread = false) { it }
+    }
+
+    /**
+     * A Group message for a Group this phone is in, opened through Identity. Stored once by its ID;
+     * messages older than 6 h are dropped (FR-14). A member who sends at the current epoch has the
+     * key, so their invite or key update needn't go again.
+     */
+    private fun receiveGroup(packet: Packet) {
+        val opened = identity.openGroupMessage(packet) ?: return
+        val id = opened.groupId.toHex()
+        if (deliveries.removeAll { it.group == id && it.member == opened.from.hex }) saveDeliveries()
+        if (now - opened.timestamp > GROUP_MESSAGES_FOR) return
+        if (groupChats[id]?.messages?.any { it.id == opened.messageId } == true) return
+        val message = GroupMessage(opened.messageId, opened.from.hex, opened.nickname, opened.text, opened.timestamp)
+        if (saveGroupChat(id, unread = true) { it + message }) newMessage()
+    }
+
+    /** Outbox entries for a Group's current state to every other member: an invite to the [invited], a key update to the rest. */
+    private fun queueDeliveries(groupId: ByteArray, invited: Set<Fingerprint>) {
+        val group = identity.groups().find { it.id.contentEquals(groupId) } ?: return
+        val id = groupId.toHex()
+        val mine = identity.me?.let { Fingerprint.of(it.identity.noisePublicKey) }
+        // A newer state replaces older entries, and someone removed gets none.
+        deliveries.removeAll { it.group == id }
+        for (member in group.members.map { it.fingerprint }.filter { it != mine }) {
+            deliveries += GroupDelivery(id, member.hex, group.epoch, invite = member in invited)
+        }
+        saveDeliveries()
+    }
+
+    /** Sends [to] what the Group outbox holds for them; entries for an older epoch are dropped. */
+    private fun deliver(to: Fingerprint) {
+        val stale = mutableListOf<GroupDelivery>()
+        for (delivery in deliveries.filter { it.member == to.hex }) {
+            val group = identity.groups().find { it.id.toHex() == delivery.group }
+            if (group == null || group.epoch != delivery.epoch) {
+                stale += delivery
+                continue
+            }
+            identity.groupStatePayload(group.id, delivery.invite)?.let { sendPayload(to, it) }
+        }
+        if (deliveries.removeAll(stale)) saveDeliveries()
+    }
+
+    private fun saveDeliveries() {
+        store?.put(DELIVERIES, json.encodeToString(ListSerializer(GroupDelivery.serializer()), deliveries).encodeToByteArray())
+    }
+
+    private fun saveGroupChat(id: String, unread: Boolean, change: (List<GroupMessage>) -> List<GroupMessage>): Boolean {
+        val chat = GroupChat(id, change(groupChats[id]?.messages.orEmpty()), unread)
+        try {
+            store?.put(store!!.recordName(GROUP_CHAT, id.encodeToByteArray()), json.encodeToString(GroupChat.serializer(), chat).encodeToByteArray())
+        } catch (e: Exception) {
+            return false
+        }
+        groupChats[id] = chat
+        refreshGroups()
+        return true
+    }
+
+    private fun forgetGroup(id: String) {
+        if (groupChats.remove(id) != null) store?.let { it.delete(it.recordName(GROUP_CHAT, id.encodeToByteArray())) }
+        if (deliveries.removeAll { it.group == id }) saveDeliveries()
+        refreshGroups()
+    }
+
+    /** The Groups and invites as Identity has them, with each Group's messages. */
+    private fun refreshGroups() {
+        val groups = identity.groups()
+        // A Group this phone was removed from is forgotten, with its messages.
+        for (id in groupChats.keys.toList()) if (groups.none { it.id.toHex() == id }) forgetGroup(id)
+        _state.update { it.copy(groups = groups, invites = identity.pendingInvites(), groupChats = groupChats.toMap()) }
     }
 
     /** "Too many unsent messages": 100 waiting for [to], or 1,000 in all. */
@@ -361,6 +511,9 @@ class Messaging(private val mesh: MeshCore, private val identity: IdentityCore, 
         private const val FAVOURITES = "favourites"
         private const val CONVERSATION = "conversation"
         private const val BLOCKS = "blocks"
+        private const val GROUP_CHAT = "group-chat"
+        private const val DELIVERIES = "group-outbox"
+        const val GROUP_MESSAGES_FOR = 6 * 60 * 60 * 1_000L
         const val MAX_UNSENT_PER_RECIPIENT = 100
         const val MAX_UNSENT = 1_000
         private val RESEND_AFTER = listOf(5_000L, 10_000L, 20_000L, 30_000L)
@@ -386,6 +539,11 @@ data class MessagingState(
     val nearbyNoticeSeen: Boolean? = null,
     val conversations: Map<Fingerprint, Conversation> = emptyMap(),
     val blocked: Set<Fingerprint> = emptySet(),
+    /** The Groups this phone is in, and invites waiting for Join or Decline. */
+    val groups: List<Group> = emptyList(),
+    val invites: List<app.hushh.identity.GroupInvite> = emptyList(),
+    /** Each Group's messages, by group ID in hex. */
+    val groupChats: Map<String, GroupChat> = emptyMap(),
 ) {
     /** Nearby without blocked people's posts. They are kept, so unblocking shows them again. */
     val visibleNearby: List<NearbyPost> get() = if (blocked.isEmpty()) nearby else nearby.filter { it.fingerprint !in blocked }
@@ -440,6 +598,20 @@ enum class Status {
     /** It couldn't be stored, so it was never sent. Shown until the app restarts. */
     NotSent,
 }
+
+/** A Group's messages, stored as one sealed record, and whether any arrived since it was last on screen. */
+@Serializable
+data class GroupChat(val id: String, val messages: List<GroupMessage>, val unread: Boolean)
+
+/** A Group message. [from] is the sender's fingerprint in hex, null for this phone's own (shown as sent ✓). */
+@Serializable
+data class GroupMessage(val id: String, val from: String?, val nickname: String, val text: String, val sentAt: Long) {
+    val tag get() = from?.let { "#" + it.take(4) }
+}
+
+/** An invite or key update, at [epoch], still to reach [member] of [group] (hex). */
+@Serializable
+private data class GroupDelivery(val group: String, val member: String, val epoch: Long, val invite: Boolean)
 
 @Serializable
 private class FavouriteRecord(val fingerprint: String, val addedAt: Long)
