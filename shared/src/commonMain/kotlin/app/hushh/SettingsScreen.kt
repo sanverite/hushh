@@ -61,7 +61,7 @@ fun SettingsScreen(nickname: String, onPanicWipe: () -> Unit, onNicknameChange: 
             label = { Text(stringResource(Res.string.settings_nickname)) },
             supportingText = { Text(stringResource(Res.string.settings_nickname_hint)) },
             singleLine = true,
-            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+            keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, imeAction = ImeAction.Done),
             keyboardActions = KeyboardActions(onDone = { focus.clearFocus() }),
             modifier = Modifier.fillMaxWidth().onFocusChanged { if (!it.isFocused) save() },
         )
