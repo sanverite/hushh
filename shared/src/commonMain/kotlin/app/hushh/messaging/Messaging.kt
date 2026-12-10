@@ -91,7 +91,7 @@ class Messaging(
         records[GROUP_OUTBOX]?.let { decode(ListSerializer(GroupDelivery.serializer()), it) }?.let { deliveries += it }
         refreshGroups()
         _state.update {
-            it.copy(nearbyNoticeSeen = settings.nearbyNoticeSeen, autoDelete = settings.autoDelete, conversations = conversations.toMap(), blocked = blocks.toSet())
+            it.copy(started = settings.started, nearbyNoticeSeen = settings.nearbyNoticeSeen, autoDelete = settings.autoDelete, conversations = conversations.toMap(), blocked = blocks.toSet())
         }
         refreshPeople()
     }
@@ -520,6 +520,13 @@ class Messaging(
         if (expiredIncoming) messagesExpired()
     }
 
+    /** Start on the first-launch screen: it doesn't show again until a Panic Wipe. */
+    fun start() {
+        settings = settings.copy(started = true)
+        saveSettings()
+        _state.update { it.copy(started = true) }
+    }
+
     /** "Got it" on the notice that Nearby is public: it never shows again. */
     fun nearbyNoticeSeen() {
         settings = settings.copy(nearbyNoticeSeen = true)
@@ -608,6 +615,8 @@ data class MessagingState(
     /** Show "Keep hushh open in crowds" (iPhone only). */
     val keepOpenHint: Boolean = false,
     /** Whether "Got it" was tapped on the notice that Nearby is public; null until the store is read. */
+    /** Whether first launch is done; null until the store is unlocked. */
+    val started: Boolean? = null,
     val nearbyNoticeSeen: Boolean? = null,
     val autoDelete: AutoDelete = AutoDelete.Day,
     val conversations: Map<Fingerprint, Conversation> = emptyMap(),
@@ -697,4 +706,4 @@ enum class AutoDelete(val millis: Long) {
 private class FavouriteRecord(val fingerprint: String, val addedAt: Long)
 
 @Serializable
-private data class Settings(val nearbyNoticeSeen: Boolean = false, val autoDelete: AutoDelete = AutoDelete.Day)
+private data class Settings(val started: Boolean = false, val nearbyNoticeSeen: Boolean = false, val autoDelete: AutoDelete = AutoDelete.Day)

@@ -24,7 +24,8 @@ fun MainViewController() = ComposeUIViewController {
     // Application Support is kept across launches and removed on uninstall; the Keychain is not (FR-10).
     val support = NSSearchPathForDirectoriesInDomains(NSApplicationSupportDirectory, NSUserDomainMask, true).first() as String
     val notifications = remember { IosNotifications() }
-    App(CoreThread, Storage(IosKeychain(), "$support/hushh/store"), scanQr = { modifier, onScanned -> IosQrScanner(modifier, onScanned) }, notifications) { core, messaging ->
+    val permissions = remember { IosPermissions() }
+    App(CoreThread, Storage(IosKeychain(), "$support/hushh/store"), scanQr = { modifier, onScanned -> IosQrScanner(modifier, onScanned) }, notifications, permissions) { core, messaging ->
         // An NSObject can't implement a Kotlin interface, so the adapter is wrapped.
         val radio = IosRadio(core, messaging, coreQueue).also { it.begin() }
         object : Radio {

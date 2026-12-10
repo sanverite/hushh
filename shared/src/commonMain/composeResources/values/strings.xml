@@ -1,5 +1,22 @@
 <resources>
     <string name="app_logo_letter">h</string>
+    <string name="app_name">hushh</string>
+    <string name="first_welcome">Chat with people around you — no internet needed.</string>
+    <string name="first_nickname">Your nickname</string>
+    <string name="first_allow_title">Allow so hushh can work</string>
+    <string name="first_allow">Allow</string>
+    <string name="first_allowed">Allowed</string>
+    <string name="first_fix">Fix</string>
+    <string name="first_start">Start chatting</string>
+    <string name="perm_bluetooth">Bluetooth</string>
+    <string name="perm_bluetooth_why">Finds phones near you and passes messages along.</string>
+    <string name="perm_bluetooth_denied">Without this, hushh can\'t find anyone. Tap to open settings.</string>
+    <string name="perm_notifications">Notifications</string>
+    <string name="perm_notifications_why">Tells you when a private message arrives — never what it says.</string>
+    <string name="perm_notifications_denied">Without this, you won\'t know when a private message arrives. Tap to open settings.</string>
+    <string name="perm_background">Run in background</string>
+    <string name="perm_background_why">Keeps relaying for others while your screen is off.</string>
+    <string name="perm_background_denied">Without this, hushh stops relaying when your screen is off. Tap to open settings.</string>
     <string name="tab_nearby">Nearby</string>
     <string name="tab_people">People</string>
     <string name="tab_settings">Settings</string>

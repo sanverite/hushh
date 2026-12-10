@@ -166,7 +166,7 @@ fun SettingsScreen(
 }
 
 /** An announce carries the Nickname in a one-byte-length TLV. */
-private const val MAX_NICKNAME_BYTES = 255
+internal const val MAX_NICKNAME_BYTES = 255
 
 /** "1 h", "24 h" or "7 days". */
 internal val AutoDelete.label

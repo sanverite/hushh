@@ -1,6 +1,5 @@
 package app.hushh
 
-import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
@@ -10,7 +9,6 @@ import android.view.inputmethod.EditorInfo
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.platform.InterceptPlatformTextInput
 import androidx.compose.ui.platform.PlatformTextInputMethodRequest
@@ -32,14 +30,8 @@ class MainActivity : ComponentActivity() {
         } else {
             window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         }
-        // Until first launch asks properly (#72): ask once here. The adapter checks every second,
-        // so it starts as soon as they are granted.
-        val missing = (AndroidRadio.PERMISSIONS + AndroidNotifications.PERMISSIONS).filter {
-            checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED
-        }
-        if (missing.isNotEmpty()) {
-            registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {}.launch(missing.toTypedArray())
-        }
+        // First launch asks for these. The adapter checks every second, so it starts once Bluetooth is granted.
+        val permissions = AndroidPermissions(this)
         val storage = Storage(AndroidKeystore(filesDir), "${filesDir.path}/store")
         val context = applicationContext
         val notifications = AndroidNotifications(context)
@@ -52,7 +44,7 @@ class MainActivity : ComponentActivity() {
                     }
                 })
             }) {
-                App(coreThread, storage, scanQr = { modifier, onScanned -> CameraQrScanner(this, modifier, onScanned) }, notifications) { core, messaging ->
+                App(coreThread, storage, scanQr = { modifier, onScanned -> CameraQrScanner(this, modifier, onScanned) }, notifications, permissions) { core, messaging ->
                     AndroidRadio(context, core, messaging).also { it.begin() }
                 }
             }

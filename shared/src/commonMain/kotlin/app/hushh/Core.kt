@@ -109,12 +109,8 @@ class Core(
         built = messaging
     }
 
-    /**
-     * Starts the radio adapter and the tick loop, with a locked Identity: until [unlock], the Mesh
-     * relays other Peers' packets but sends nothing of its own. Without an adapter, no radio.
-     */
-    fun start(startRadio: StartRadio?) = post {
-        radio = startRadio?.invoke(mesh, messaging)
+    /** Starts the tick loop. */
+    fun start() = post {
         scope.launch {
             while (isActive) {
                 val now = clock()
@@ -124,6 +120,15 @@ class Core(
                 delay(TICK_EVERY)
             }
         }
+    }
+
+    /**
+     * Starts the radio adapter, once: after first launch, which asks for Bluetooth (on iOS, starting
+     * the radio is what asks). Until [unlock], the Mesh relays other Peers' packets but sends nothing
+     * of its own.
+     */
+    fun startRadio(startRadio: StartRadio) = post {
+        if (radio == null) radio = startRadio(mesh, messaging)
     }
 
     /**
@@ -165,11 +170,12 @@ class Core(
         _verifyResult.value = null
     }
 
-    /** Saves a new Nickname. Announces use it from the next launch. */
+    /** Saves a new Nickname; the next announce carries it. */
     fun saveNickname(nickname: String) {
         val me = _me.value ?: return
         val saved = Me(me.identity, nickname)
         store?.let { saveMe(it, saved) }
+        identity.rename(nickname)
         _me.value = saved
     }
 

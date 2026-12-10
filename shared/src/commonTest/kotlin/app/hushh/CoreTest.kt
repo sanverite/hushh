@@ -58,7 +58,7 @@ class CoreTest {
     @Test
     fun tickDrivesTiming() = test {
         val core = core()
-        core.start(null)
+        core.start()
         try {
             core.unlock(null)
             core.me.filterNotNull().first()
@@ -79,7 +79,7 @@ class CoreTest {
     @Test
     fun panicWipeErasesTheKeysThenTheFiles() = test {
         val core = core()
-        core.start(null)
+        core.start()
         core.unlock(storage)
         core.me.filterNotNull().first()
         assertTrue(SystemFileSystem.list(dir).isNotEmpty())

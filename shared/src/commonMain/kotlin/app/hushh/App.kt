@@ -141,6 +141,7 @@ fun App(
     storage: Storage? = null,
     scanQr: ScanQr? = null,
     notifications: Notifications? = null,
+    permissions: Permissions? = null,
     startRadio: StartRadio? = null,
 ) {
     MaterialTheme(colorScheme = if (isSystemInDarkTheme()) DarkColors else LightColors) {
@@ -152,11 +153,13 @@ fun App(
             if (!LibsodiumInitializer.isInitialized()) LibsodiumInitializer.initialize()
             mesh = running ?: Core(coreDispatcher, clock = { Clock.System.now().toEpochMilliseconds() }).also {
                 running = it
-                it.start(startRadio)
+                it.start()
                 it.unlock(storage)
             }
         }
         val state = mesh?.messaging?.state?.collectAsState()?.value
+        // The radio starts once first launch is done: on iOS, starting it is what asks for Bluetooth.
+        LaunchedEffect(mesh, state?.started) { if (state?.started == true && startRadio != null) mesh?.startRadio(startRadio) }
         // Notifies only in the background, and opening the app clears it.
         val lifecycle by LocalLifecycleOwner.current.lifecycle.currentStateAsState()
         val foreground = lifecycle.isAtLeast(Lifecycle.State.RESUMED)
@@ -167,7 +170,7 @@ fun App(
             mesh?.messagesExpired = { notifications?.clear() }
         }
         val scope = rememberCoroutineScope()
-        // The Nickname shown in Settings. A change is saved at once; announces use it from the next launch.
+        // The Nickname shown in Settings and on first launch. A change is saved at once and sent in the next announce.
         val me = mesh?.me?.collectAsState()?.value
         var nickname by remember(me) { mutableStateOf(me?.nickname ?: "") }
         var tab by rememberSaveable { mutableStateOf(Tab.Nearby) }
@@ -207,6 +210,33 @@ fun App(
         }
         if (erasing) {
             ErasingScreen()
+            return@MaterialTheme
+        }
+        // First launch, and again after Panic Wipe: until Start.
+        if (mesh != null && me != null && state?.started == false) {
+            val running = mesh!!
+            var grants by remember { mutableStateOf(permissions?.asked.orEmpty().associateWith { Grant.Pending }) }
+            // Checked again on every return to the app, as after fixing one in system settings.
+            LaunchedEffect(foreground) { if (foreground && permissions != null) grants = permissions.check() }
+            Box {
+                FirstLaunchScreen(
+                    nickname, grants,
+                    logo = { PanicLogo(holding, { holding = it }, wipe) },
+                    onNicknameChange = { new ->
+                        nickname = new
+                        running.post { saveNickname(new) }
+                    },
+                    onAllow = { permission ->
+                        scope.launch {
+                            permissions?.request(permission)
+                            permissions?.check()?.let { grants = it }
+                        }
+                    },
+                    onFix = { permissions?.openSettings() },
+                    onStart = { running.post { messaging.start() } },
+                )
+                if (holding) HoldHint(Modifier.align(Alignment.TopCenter).statusBarsPadding())
+            }
             return@MaterialTheme
         }
         val running = mesh
