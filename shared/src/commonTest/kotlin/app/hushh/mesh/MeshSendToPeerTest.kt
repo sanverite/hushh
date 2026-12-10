@@ -15,7 +15,8 @@ class MeshSendToPeerTest {
         val (asha, relay1, relay2, bilal) = mesh.phones
         asha.core.sendToPeer(bilal.self.peerId, noiseEncrypted, "sealed".encodeToByteArray())
         mesh.settle()
-        val received = bilal.events.filterIsInstance<MeshEvent.PacketReceived>().map { it.packet }
+        // Bilal's Messaging can't open it and starts a handshake: only the sealed packet counts.
+        val received = bilal.events.filterIsInstance<MeshEvent.PacketReceived>().map { it.packet }.filter { it.type == noiseEncrypted }
         assertEquals(1, received.size)
         assertContentEquals("sealed".encodeToByteArray(), received.single().payload)
         assertEquals(asha.self.peerId, PeerId(received.single().senderId))

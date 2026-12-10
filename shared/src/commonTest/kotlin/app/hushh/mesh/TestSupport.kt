@@ -5,6 +5,7 @@ import app.hushh.identity.Fingerprint
 import app.hushh.identity.IdentityCore
 import app.hushh.identity.IdentityEvent
 import app.hushh.identity.Me
+import app.hushh.messaging.Messaging
 import app.hushh.store.SealedStore
 import com.ionspin.kotlin.crypto.LibsodiumInitializer
 import kotlinx.coroutines.test.runTest
@@ -24,8 +25,8 @@ fun goldenIdentity() = Identity.fromSeeds(
 )
 
 /**
- * A real Mesh core and Identity module, the Nearby feed built from the core's events, and everything
- * it emitted. A [locked] phone's keystore can't be read yet, until [unlock]. With a [store], Identity
+ * A real Mesh core, Identity module and Messaging module, wired as in the app, and everything the
+ * core emitted. A [locked] phone's keystore can't be read yet, until [unlock]. With a [store], Identity
  * keeps what it stores there, as on a phone.
  */
 class TestPhone(
@@ -33,17 +34,27 @@ class TestPhone(
     val identity: Identity = Identity.generate(),
     locked: Boolean = false,
     val store: SealedStore? = null,
-    blocked: (Fingerprint) -> Boolean = { false },
+    /** Who Identity treats as blocked; by default whom Messaging blocks, as in the app. */
+    blocked: ((Fingerprint) -> Boolean)? = null,
 ) {
     val self = LocalPeer(nickname, identity.noisePublicKey, identity.signingPublicKey)
     val identityEvents = mutableListOf<IdentityEvent>()
-    val identityCore = IdentityCore(send = { to, type, payload -> core.sendToPeer(to, type, payload) }, events = { identityEvents += it }, blocked = blocked)
-    val feed = NearbyFeed()
+    val identityCore = IdentityCore(
+        send = { to, type, payload -> core.sendToPeer(to, type, payload) },
+        events = {
+            identityEvents += it
+            messaging.onIdentityEvent(it)
+        },
+        blocked = blocked ?: { messaging.isBlocked(it) },
+    )
     val events = mutableListOf<MeshEvent>()
     val sent = mutableListOf<RadioCommand>()
 
     /** Where radio commands go besides [sent], e.g. into another phone's core. */
     var radio: (RadioCommand) -> Unit = {}
+
+    /** Whether Messaging opens Noise messages, as in the app; off for Identity tests that open them themselves. */
+    var opensNoise = true
 
     /** Whether each write is done as soon as it is sent, as a radio with room would; off to stall the Links. */
     var writesDone = true
@@ -60,24 +71,33 @@ class TestPhone(
         events = {
             events += it
             identityCore.onMeshEvent(it)
-            feed.onEvent(it)
+            if (opensNoise || it !is MeshEvent.PacketReceived || it.packet.type != Packet.TYPE_NOISE_ENCRYPTED) messaging.onMeshEvent(it)
         },
         pinnedSigningKey = identityCore::pinnedSigningKey,
     )
+
+    /** How many times Messaging asked for the "New message" notification. */
+    var newMessages = 0
+
+    val messaging: Messaging = Messaging(core, identityCore, newMessage = { newMessages++ })
 
     init {
         if (!locked) unlock()
     }
 
-    /** The keystore can be read now: the saved Identity reaches the Identity module. */
-    fun unlock() = identityCore.unlock(Me(identity, nickname), store)
+    /** The keystore can be read now: the saved Identity reaches the Identity module, and Messaging loads. */
+    fun unlock() {
+        identityCore.unlock(Me(identity, nickname), store)
+        messaging.unlock(store)
+    }
 
-    val state get() = feed.state.value
+    val state get() = messaging.state.value
 
     /** Time for both cores. */
     fun tick(now: Long) {
         core.tick(now)
         identityCore.tick(now)
+        messaging.tick(now)
     }
 
     private val linksUp = mutableSetOf<String>()
@@ -87,13 +107,17 @@ class TestPhone(
         if (linksUp.add(link)) core.linkConnected(link, incoming = incoming)
     }
 
+    fun linkDown(link: String) {
+        if (linksUp.remove(link)) core.linkDisconnected(link)
+    }
+
     /** [bytes] arrive on [link]. Like a real adapter, reports the Link first if it hasn't yet: the other side connected in. */
     fun receive(link: String, bytes: ByteArray) {
         linkUp(link, incoming = true)
         core.bytesReceived(link, bytes)
     }
 
-    fun post(text: String) = feed.post(core, nickname, text)
+    fun post(text: String) = messaging.post(text)
 }
 
 fun Packet.signedBy(identity: Identity) = copy(signature = identity.sign(bytesForSigning()!!))
@@ -141,10 +165,16 @@ class TestMesh(phones: List<TestPhone>, private val edges: List<Pair<Int, Int>>)
         phones[to].linkUp("$to-$from", incoming = true)
     }
 
+    /** Takes down the Link between phones [a] and [b], as when they walk out of range. */
+    fun disconnect(a: Int, b: Int) {
+        phones[a].linkDown("$a-$b")
+        phones[b].linkDown("$b-$a")
+    }
+
     /** Rebuilds phone [i] as after an app restart: the same Identity and store, nothing in memory, the same Links. */
     fun restart(i: Int, locked: Boolean = false): TestPhone {
         val old = phones[i]
-        phones[i] = TestPhone(old.nickname, old.identity, locked, store = old.store)
+        phones[i] = TestPhone(old.nickname, old.identity, locked, store = old.store).also { it.opensNoise = old.opensNoise }
         wire(i)
         phones[i].tick(now)
         for ((a, b) in edges) if (a == i || b == i) connect(a, b)
@@ -213,3 +243,6 @@ class PhoneOnLinks(links: List<String>) {
     /** Writes so far, then forgets them. */
     fun writes(): List<RadioCommand.Write> = phone.sent.filterIsInstance<RadioCommand.Write>().also { phone.sent.clear() }
 }
+
+/** For Identity tests that open Noise messages themselves, as Messaging does in the app. */
+fun TestMesh.opensNoiseByHand() = also { mesh -> mesh.phones.forEach { it.opensNoise = false } }

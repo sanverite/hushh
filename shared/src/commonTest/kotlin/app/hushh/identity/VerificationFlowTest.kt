@@ -3,6 +3,7 @@ package app.hushh.identity
 import app.hushh.mesh.MeshEvent
 import app.hushh.mesh.Packet
 import app.hushh.mesh.TestMesh
+import app.hushh.mesh.opensNoiseByHand
 import app.hushh.mesh.TestPhone
 import app.hushh.mesh.withSodium
 import app.hushh.store.SealedStore
@@ -25,7 +26,7 @@ class VerificationFlowTest {
     private fun mesh(asha: Identity = Identity.generate(), bilal: Identity = Identity.generate()) = TestMesh(
         listOf(TestPhone("asha", asha, store = SealedStore(dir, dataKey)), TestPhone("relay"), TestPhone("bilal", bilal)),
         listOf(0 to 1, 1 to 2),
-    )
+    ).opensNoiseByHand()
 
     /** Runs the Mesh for [millis], opening every Noise message each phone receives, as Messaging will. */
     private fun TestMesh.run(millis: Long = 3_000) {
@@ -108,7 +109,7 @@ class VerificationFlowTest {
     @Test
     fun aResponseNotSignedByTheCodesKeyFails() = withSodium {
         val bilalKeys = Identity.generate()
-        val mesh = TestMesh(listOf(TestPhone("asha"), TestPhone("bilal", bilalKeys)), emptyList())
+        val mesh = TestMesh(listOf(TestPhone("asha"), TestPhone("bilal", bilalKeys)), emptyList()).opensNoiseByHand()
         val (asha, bilal) = mesh.phones
         // Scanned before Asha ever heard Bilal: a code for his Noise key with someone else's signing key.
         val code = VerificationQr.signed(Identity.forgedWith(bilalKeys.noisePrivateKey()), "bilal", mesh.now).url()
@@ -121,7 +122,7 @@ class VerificationFlowTest {
 
     @Test
     fun noAnswerWithinTwentySecondsFails() = withSodium {
-        val mesh = TestMesh(listOf(TestPhone("asha"), TestPhone("bilal")), emptyList())
+        val mesh = TestMesh(listOf(TestPhone("asha"), TestPhone("bilal")), emptyList()).opensNoiseByHand()
         val (asha, bilal) = mesh.phones
         assertEquals(QrCheck.Valid, asha.identityCore.startVerification(bilal.code()))
         mesh.run(19_000)

@@ -47,7 +47,8 @@ class MeshCoreTest {
         val p = TwoCores()
         p.connect()
         val text = "Police moving towards north road, avoid it. ".repeat(10)
-        p.a.post(text)
+        // Longer than hushh's composer allows, as bitchat can send.
+        p.a.core.sendBroadcast(Packet.TYPE_MESSAGE, text.encodeToByteArray())
         assertEquals(text, p.b.state.nearby.single().text)
     }
 

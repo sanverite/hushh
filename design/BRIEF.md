@@ -55,10 +55,11 @@ Draw every screen at **Android 360×800** and **iPhone 390×844**, in **dark and
   - **Long-press on a message:** a menu with "Message privately", "Add to Favourites" and "Block".
   - **Warning banner:** "Your phone can't be discovered by others, but you can still reach them" (some cheap Android phones).
   - **iPhone-only hint banner:** "Keep hushh open in crowds — iPhones relay less in the background".
+  - **Near the length limit:** a message is at most 255 bytes (about 255 English or 85 Hindi characters). The composer grows with the text and shows what's left, e.g. "12 left", in the warning colour.
 
 ### 3. People
 - Three sections:
-  - **Groups**: your Groups, each with its name, member count and an unread dot
+  - **Groups**: your Groups, each with its name, member count and an unread dot. A pending invite shows as a row reading "Asha invited you · tap to join". A "New Group" row ends the section
   - **Nearby now**: people currently reachable
   - **Favourites**: starred people, shown "away" (greyed) when out of range
 - Each row shows the Nickname (with a tag if needed), the Verified badge, a Favourite star toggle, and reachable/away status. Tapping a row opens a Direct Message.
@@ -73,10 +74,11 @@ Draw every screen at **Android 360×800** and **iPhone 390×844**, in **dark and
 
 ### 4b. Groups
 - **New Group:** from People, pick 2 or more people (any in People, verified or not), then name the Group. Show the count, e.g. "3 of 64".
-- **Group thread:** like a Direct Message thread. Each message shows the sender's Nickname (with a tag if needed). Status reads "Delivered to 3 of 5".
+- **Invite prompt:** opening an invite shows the Group's name and member count, and a card "Asha added you to <Group>" with "Join" and "Decline". Nothing from the Group shows until you join; declining sends nothing.
+- **Group thread:** like a Direct Message thread. Each message shows the sender's Nickname (with a tag if needed). Your own messages show only your own sent state (✓): bitchat Groups have no receipts.
 - **Banner when any member is unverified:** "Not everyone here is verified" with a "See who" button.
 - **Group info:** the name, the member list (Verified badge, reachable/away), "Add people" and "Remove" (creator only), "Leave Group" (danger style), and the note: "People away for more than 6 hours miss messages sent meanwhile."
-- States: new empty Group, active conversation, and Group info as creator and as member.
+- States: invite prompt, new empty Group, active conversation, and Group info as creator and as member.
 
 ### 5. Settings
 - **Nickname** (editable).
@@ -89,7 +91,7 @@ Draw every screen at **Android 360×800** and **iPhone 390×844**, in **dark and
 
 ### 6. Verify (QR)
 - Two tabs: "My code" (a large QR code, your Nickname and a short code like "3F9A 12C0") and "Scan" (a camera viewfinder).
-- Result states: success ("Rahul is verified" with a ✓ shield) and failure ("This code doesn't match — it may not be them").
+- Result states: success ("Rahul is verified" with a ✓ shield), failure ("This code doesn't match — it may not be them") and a clock problem ("Check both phones' clock": the code was made more than 5 minutes from this phone's time), in the warning colour.
 
 ### 7. Panic Wipe
 - The hold-on-logo ring states (see Global layout).
@@ -107,6 +109,8 @@ Draw every screen at **Android 360×800** and **iPhone 390×844**, in **dark and
 
 ## Components to define
 - Message bubble: own and others, plus status icons
+- Composer, with the bytes-left counter
+- Group row
 - Person row
 - Verified badge
 - Favourite star

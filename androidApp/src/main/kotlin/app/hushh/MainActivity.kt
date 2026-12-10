@@ -1,5 +1,6 @@
 package app.hushh
 
+import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
 import android.view.WindowManager
@@ -27,11 +28,15 @@ class MainActivity : ComponentActivity() {
         }
         // Until first launch asks properly (#72): ask once here. The adapter checks every second,
         // so it starts as soon as they are granted.
-        if (!AndroidRadio.hasPermissions(this)) {
-            registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {}.launch(AndroidRadio.PERMISSIONS)
+        val missing = (AndroidRadio.PERMISSIONS + AndroidNotifications.PERMISSIONS).filter {
+            checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED
+        }
+        if (missing.isNotEmpty()) {
+            registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {}.launch(missing.toTypedArray())
         }
         val storage = Storage(AndroidKeystore(filesDir), "${filesDir.path}/store")
         val context = applicationContext
+        val notifications = AndroidNotifications(context)
         setContent {
             // Every text field asks the keyboard not to learn what is typed (Compose has no option for it).
             InterceptPlatformTextInput({ request, next ->
@@ -41,8 +46,8 @@ class MainActivity : ComponentActivity() {
                     }
                 })
             }) {
-                App(storage, scanQr = { modifier, onScanned -> CameraQrScanner(this, modifier, onScanned) }) { core, feed ->
-                    AndroidRadio(context, core, feed).also { it.begin() }
+                App(storage, scanQr = { modifier, onScanned -> CameraQrScanner(this, modifier, onScanned) }, notifications) { core, messaging ->
+                    AndroidRadio(context, core, messaging).also { it.begin() }
                 }
             }
         }
