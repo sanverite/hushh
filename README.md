@@ -4,7 +4,7 @@
 
 hushh is a free, open-source chat app for Android and iPhone that works with no internet, SIM, account or phone number. Phones running it connect over Bluetooth and relay each other's messages, so a message can hop from phone to phone across a crowd. It is built first for internet shutdowns, protests and big crowds.
 
-> **Status: pre-alpha.** The design is done. Built and tested so far: the Bluetooth mesh core, the Noise XX handshake and the sealed store on Android. The Bluetooth adapters, Messaging, Groups and most screens are not built yet, so there is no app to use. Nothing here is ready to rely on for your safety.
+> **Status: pre-alpha.** Every feature below is built: the Bluetooth mesh and its Android and iOS adapters, identity and verification, the sealed store and Panic Wipe, Nearby, Direct Messages and Groups, and every screen. It passes its automated tests on Android and the iOS simulator, but it has had little testing on real phones and none in a real crowd. There is no release yet. Nothing here is ready to rely on for your safety.
 
 "hushh" is a code name; the app will get a different public name before its first release.
 
@@ -19,6 +19,8 @@ hushh is a free, open-source chat app for Android and iPhone that works with no 
 - **Panic Wipe**: hold the logo for 2 seconds to erase everything (messages, identity, favourites and settings).
 - **Auto-delete**: stored messages are deleted after 1 hour, 24 hours (default) or 7 days.
 - **English and Hindi**: switch the language in Settings.
+- **Dark or light**: dark by default; choose light, or follow the phone, in Settings.
+- **Relays in the background on Android**: an ongoing notification shows while it relays, with a Stop button; turn it off in Settings. iPhones relay less in the background, as iOS allows.
 - **Works with bitchat**: hushh speaks the same Bluetooth protocol as [bitchat](https://github.com/permissionlesstech/bitchat), so the two apps can chat and relay for each other. hushh is an independent project with its own code and is not affiliated with bitchat.
 
 ## Screens
@@ -55,7 +57,7 @@ Or open the repo root in Android Studio and run `androidApp`.
 
 ### iOS (16+)
 
-You also need a Mac with Xcode. Open `iosApp/iosApp.xcodeproj`, choose your team under Signing & Capabilities, pick your iPhone and press Run. Xcode builds the shared Kotlin framework through Gradle, so `java` must be on the `PATH` that Xcode sees (or set `JAVA_HOME`).
+You also need a Mac with Xcode. Open `iosApp/iosApp.xcodeproj`, choose your team under Signing & Capabilities, pick your iPhone and press Run. A free Apple ID (a Personal Team) is enough to run it on your own iPhone, but the app then stops opening after 7 days until you run it from Xcode again, and if Xcode says the bundle ID is taken, change it to one of your own. Sharing builds with others (TestFlight) needs the paid Apple Developer Program. Xcode builds the shared Kotlin framework through Gradle, so `java` must be on the `PATH` that Xcode sees (or set `JAVA_HOME`).
 
 The Xcode project and `Info.plist` are generated from `iosApp/project.yml`. To change them, edit that file and run `xcodegen` in `iosApp/` (`brew install xcodegen`), then commit the regenerated files.
 
