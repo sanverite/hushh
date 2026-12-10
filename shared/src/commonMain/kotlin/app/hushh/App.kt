@@ -83,7 +83,6 @@ import androidx.compose.ui.unit.dp
 import app.hushh.mesh.MeshCore
 import app.hushh.mesh.MeshEvent
 import app.hushh.mesh.Packet
-import app.hushh.mesh.PeerId
 import app.hushh.messaging.Messaging
 import app.hushh.mesh.RadioCommand
 import com.ionspin.kotlin.crypto.LibsodiumInitializer
@@ -137,9 +136,6 @@ private class Mesh(val core: MeshCore, val identity: IdentityCore, val messaging
     /** This phone's Identity and Nickname; null while the keystore can't be read. */
     var me by mutableStateOf<Me?>(null)
 
-    /** The Peers shown with the Verified badge. */
-    var verified by mutableStateOf(emptySet<PeerId>())
-
     /** The last scan on the Verify screen, until it is left. */
     var verifyResult by mutableStateOf<VerifyResult?>(null)
 
@@ -150,14 +146,13 @@ private class Mesh(val core: MeshCore, val identity: IdentityCore, val messaging
             QrCheck.Invalid -> VerifyResult.NoMatch
         }
         // A code with changed keys clears Verified.
-        verified = identity.verifiedPeerIds()
+        messaging.refreshPeople()
     }
 
     fun onIdentityEvent(event: IdentityEvent) {
         val checking = verifyResult == VerifyResult.Checking
         when (event) {
             is IdentityEvent.Verified -> {
-                verified = identity.verifiedPeerIds()
                 if (checking) verifyResult = VerifyResult.Verified(identity.lookup(event.fingerprint)?.nickname.orEmpty())
             }
             is IdentityEvent.VerificationFailed -> if (checking) verifyResult = VerifyResult.NoMatch
@@ -229,7 +224,6 @@ private suspend fun unlock(mesh: Mesh, storage: Storage?) = starting.withLock {
     mesh.store = store
     mesh.identity.unlock(me, store)
     mesh.messaging.unlock(store)
-    mesh.verified = mesh.identity.verifiedPeerIds()
     mesh.me = me
 }
 
@@ -348,7 +342,7 @@ fun App(storage: Storage? = null, scanQr: ScanQr? = null, startRadio: StartRadio
                             onNoticeSeen = running.messaging::nearbyNoticeSeen,
                             onSend = { running.messaging.post(it) },
                         )
-                        Tab.People -> PeopleScreen(state.peers, running.verified)
+                        Tab.People -> PeopleScreen(state.people) { person, favourite -> running.messaging.setFavourite(person.fingerprint, favourite) }
                         Tab.Settings -> SettingsScreen(nickname, onVerify = { verifying = true }, onPanicWipe = wipe) { new ->
                             nickname = new
                             val store = running.store ?: return@SettingsScreen

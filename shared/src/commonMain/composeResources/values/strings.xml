@@ -20,6 +20,10 @@
     <string name="nearby_undiscoverable_reason">This phone\'s Bluetooth can\'t advertise, so other phones can\'t start a connection to it. It still connects to theirs and passes messages on.</string>
     <string name="people_section_nearby">Nearby now · %1$d</string>
     <string name="people_status_nearby">Nearby now</string>
+    <string name="people_section_favourites">Favourites · %1$d</string>
+    <string name="people_status_away">Away</string>
+    <string name="people_favourite">Add to Favourites</string>
+    <string name="people_unfavourite">Remove from Favourites</string>
     <string name="settings_nickname">Nickname</string>
     <string name="settings_nickname_hint">Shown next to your messages. Not unique, and anyone can pick the same.</string>
     <string name="settings_panic_wipe">Panic Wipe</string>

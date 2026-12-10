@@ -1,0 +1,83 @@
+package app.hushh.messaging
+
+import app.hushh.identity.Fingerprint
+import app.hushh.mesh.TestMesh
+import app.hushh.mesh.TestPhone
+import app.hushh.mesh.withSodium
+import app.hushh.store.SealedStore
+import kotlinx.io.files.Path
+import kotlinx.io.files.SystemTemporaryDirectory
+import kotlin.random.Random
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
+
+/** People and Favourites, between real cores, with a real store. */
+class FavouritesTest {
+    private val dir = Path(SystemTemporaryDirectory, "hushh-favourites-test-${Random.nextLong().toULong()}")
+    private val dataKey = Random.nextBytes(32)
+
+    private val TestPhone.fingerprint get() = Fingerprint.of(identity.noisePublicKey)
+
+    private fun mesh() = TestMesh(
+        listOf(TestPhone("asha", store = SealedStore(Path(dir, "asha"), dataKey)), TestPhone("bilal"), TestPhone("chen")),
+        listOf(0 to 1, 0 to 2),
+    )
+
+    @Test
+    fun peopleShowsEveryoneReachable() = withSodium {
+        val mesh = mesh()
+        val people = mesh.phones[0].state.people
+        assertEquals(listOf("bilal", "chen"), people.map { it.nickname })
+        assertTrue(people.all { it.reachable && !it.favourite && !it.verified })
+    }
+
+    @Test
+    fun aStarredPersonStaysInFavouritesAfterTheyLeaveAndAfterARestartShownAway() = withSodium {
+        val mesh = mesh()
+        val asha = mesh.phones[0]
+        val bilal = mesh.phones[1]
+        asha.messaging.setFavourite(bilal.fingerprint, true)
+        assertTrue(asha.state.people.single { it.nickname == "bilal" }.favourite)
+
+        asha.core.linkDisconnected("0-1")
+        bilal.core.linkDisconnected("1-0")
+        // Reachable until 60 s after their last announce.
+        mesh.settle(61_000)
+        val away = asha.state.people.single { it.nickname == "bilal" }
+        assertFalse(away.reachable)
+        assertTrue(away.favourite)
+        assertEquals(listOf("chen", "bilal"), asha.state.people.map { it.nickname }, "reachable first, then away Favourites")
+
+        val restarted = mesh.restart(0)
+        val kept = restarted.state.people.single { it.fingerprint == bilal.fingerprint }
+        assertEquals("bilal", kept.nickname)
+        assertTrue(kept.favourite && !kept.reachable)
+    }
+
+    @Test
+    fun unstarringSomeoneAwayRemovesThemFromPeople() = withSodium {
+        val mesh = mesh()
+        val asha = mesh.phones[0]
+        val bilal = mesh.phones[1]
+        asha.messaging.setFavourite(bilal.fingerprint, true)
+        asha.core.linkDisconnected("0-1")
+        bilal.core.linkDisconnected("1-0")
+        // Reachable until 60 s after their last announce.
+        mesh.settle(61_000)
+        asha.messaging.setFavourite(bilal.fingerprint, false)
+        assertEquals(listOf("chen"), asha.state.people.map { it.nickname })
+        assertTrue(mesh.restart(0).state.people.none { it.fingerprint == bilal.fingerprint })
+    }
+
+    @Test
+    fun noPacketIsSentWhenStarringOrUnstarring() = withSodium {
+        val mesh = mesh()
+        val asha = mesh.phones[0]
+        asha.sent.clear()
+        asha.messaging.setFavourite(mesh.phones[1].fingerprint, true)
+        asha.messaging.setFavourite(mesh.phones[1].fingerprint, false)
+        assertTrue(asha.sent.isEmpty())
+    }
+}

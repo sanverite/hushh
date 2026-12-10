@@ -140,6 +140,12 @@ class IdentityCore(
     /** The keys of an Identity heard since launch or kept in the store. */
     fun lookup(fingerprint: Fingerprint): KnownIdentity? = known[fingerprint]
 
+    /**
+     * The fingerprint of a reachable Peer, from its announce. A Peer ID is safe here: the Mesh accepts
+     * an announce only if its Peer ID is the hash of its Noise key.
+     */
+    fun fingerprintOf(peerId: PeerId): Fingerprint? = known.values.firstOrNull { it.fingerprint.peerId == peerId }?.fingerprint
+
     /** Messaging keeps a known Identity in the store, or lets it go back to memory only. */
     fun keep(fingerprint: Fingerprint, keep: Boolean) {
         if (fingerprint !in known) return
@@ -147,12 +153,6 @@ class IdentityCore(
     }
 
     fun isVerified(fingerprint: Fingerprint) = known[fingerprint]?.verified == true
-
-    /**
-     * The Peer IDs of Verified Identities, for the badge next to Peers on screen. A Peer ID is safe
-     * here: the Mesh accepts an announce only if its Peer ID is the hash of its Noise key.
-     */
-    fun verifiedPeerIds(): Set<PeerId> = known.values.filter { it.verified }.map { it.fingerprint.peerId }.toSet()
 
     /** This phone's verification code, made now; null while locked. */
     fun myQr(): VerificationQr? = me?.let { VerificationQr.signed(it.identity, it.nickname, now) }
