@@ -91,7 +91,7 @@ class Messaging(
         records[GROUP_OUTBOX]?.let { decode(ListSerializer(GroupDelivery.serializer()), it) }?.let { deliveries += it }
         refreshGroups()
         _state.update {
-            it.copy(started = settings.started, nearbyNoticeSeen = settings.nearbyNoticeSeen, autoDelete = settings.autoDelete, language = settings.language, backgroundRelay = settings.backgroundRelay, conversations = conversations.toMap(), blocked = blocks.toSet())
+            it.withSettings(settings).copy(conversations = conversations.toMap(), blocked = blocks.toSet())
         }
         refreshPeople()
     }
@@ -477,28 +477,18 @@ class Messaging(
         _state.update { it.copy(keepOpenHint = show) }
     }
 
+    /** Settings → Keep relaying in background (Android, FR-13), or Stop in its notification. */
+    fun setBackgroundRelay(on: Boolean) = changeSettings(settings.copy(backgroundRelay = on))
+
+    /** Settings → Language; the UI switches at once. */
+    fun setLanguage(language: Language) = changeSettings(settings.copy(language = language))
+
     /**
      * How long messages are kept (FR-9). Each message's expiry is its sent or received time plus the
      * period, so a change applies to every stored message, at once.
      */
-    /** Settings → Keep relaying in background (Android, FR-13), or Stop in its notification. */
-    fun setBackgroundRelay(on: Boolean) {
-        settings = settings.copy(backgroundRelay = on)
-        saveSettings()
-        _state.update { it.copy(backgroundRelay = on) }
-    }
-
-    /** Settings → Language; the UI switches at once. */
-    fun setLanguage(language: Language) {
-        settings = settings.copy(language = language)
-        saveSettings()
-        _state.update { it.copy(language = language) }
-    }
-
     fun setAutoDelete(period: AutoDelete) {
-        settings = settings.copy(autoDelete = period)
-        saveSettings()
-        _state.update { it.copy(autoDelete = period) }
+        changeSettings(settings.copy(autoDelete = period))
         sweep()
     }
 
@@ -535,18 +525,10 @@ class Messaging(
     }
 
     /** Start on the first-launch screen: it doesn't show again until a Panic Wipe. */
-    fun start() {
-        settings = settings.copy(started = true)
-        saveSettings()
-        _state.update { it.copy(started = true) }
-    }
+    fun start() = changeSettings(settings.copy(started = true))
 
     /** "Got it" on the notice that Nearby is public: it never shows again. */
-    fun nearbyNoticeSeen() {
-        settings = settings.copy(nearbyNoticeSeen = true)
-        saveSettings()
-        _state.update { it.copy(nearbyNoticeSeen = true) }
-    }
+    fun nearbyNoticeSeen() = changeSettings(settings.copy(nearbyNoticeSeen = true))
 
     /** Posts [text] to Nearby, signed through Identity, and shows it; null if empty, too long or locked. */
     fun post(text: String): Packet? {
@@ -568,6 +550,13 @@ class Messaging(
     /** Nearby is held in memory only and capped, so a busy crowd can't grow it without bound (FR-3). */
     private fun add(post: NearbyPost) {
         _state.update { it.copy(nearby = (it.nearby + post).takeLast(MAX_NEARBY)) }
+    }
+
+    /** Keeps [new] settings, stored and shown. */
+    private fun changeSettings(new: Settings) {
+        settings = new
+        saveSettings()
+        _state.update { it.withSettings(new) }
     }
 
     private fun saveSettings() {
@@ -628,9 +617,9 @@ data class MessagingState(
     val discoverable: Boolean = true,
     /** Show "Keep hushh open in crowds" (iPhone only). */
     val keepOpenHint: Boolean = false,
-    /** Whether "Got it" was tapped on the notice that Nearby is public; null until the store is read. */
     /** Whether first launch is done; null until the store is unlocked. */
     val started: Boolean? = null,
+    /** Whether "Got it" was tapped on the notice that Nearby is public; null until the store is read. */
     val nearbyNoticeSeen: Boolean? = null,
     val autoDelete: AutoDelete = AutoDelete.Day,
     val language: Language = Language.System,
@@ -728,6 +717,15 @@ private data class Settings(
     val autoDelete: AutoDelete = AutoDelete.Day,
     val language: Language = Language.System,
     val backgroundRelay: Boolean = true,
+)
+
+/** The state showing [settings]. */
+private fun MessagingState.withSettings(settings: Settings) = copy(
+    started = settings.started,
+    nearbyNoticeSeen = settings.nearbyNoticeSeen,
+    autoDelete = settings.autoDelete,
+    language = settings.language,
+    backgroundRelay = settings.backgroundRelay,
 )
 
 /** The UI's language (FR-12): the phone's, or English or Hindi whatever the phone uses. */

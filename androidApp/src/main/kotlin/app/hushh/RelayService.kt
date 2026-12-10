@@ -8,8 +8,10 @@ import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.content.res.Configuration
 import android.os.IBinder
 import android.util.Log
+import java.util.Locale
 
 /**
  * Background relaying on Android (FR-13, #75): a foreground service of type connectedDevice, which
@@ -26,8 +28,10 @@ class RelayService : Service() {
             stopSelf()
             return START_NOT_STICKY
         }
+        // In the app's language (#74), which may differ from the phone's: the app sets it as the default locale.
+        val strings = createConfigurationContext(Configuration(resources.configuration).apply { setLocale(Locale.getDefault()) })
         val manager = getSystemService(NotificationManager::class.java)
-        manager.createNotificationChannel(NotificationChannel(CHANNEL, getString(R.string.relay_channel), NotificationManager.IMPORTANCE_LOW))
+        manager.createNotificationChannel(NotificationChannel(CHANNEL, strings.getString(R.string.relay_channel), NotificationManager.IMPORTANCE_LOW))
         val open = PendingIntent.getActivity(
             this, 0, Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP), PendingIntent.FLAG_IMMUTABLE,
         )
@@ -36,11 +40,11 @@ class RelayService : Service() {
         )
         val notification = Notification.Builder(this, CHANNEL)
             .setSmallIcon(android.R.drawable.stat_sys_data_bluetooth)
-            .setContentTitle(getString(R.string.relay_notification))
+            .setContentTitle(strings.getString(R.string.relay_notification))
             .setContentIntent(open)
             .setOngoing(true)
             .setVisibility(Notification.VISIBILITY_PUBLIC)
-            .addAction(Notification.Action.Builder(null, getString(R.string.relay_stop), stop).build())
+            .addAction(Notification.Action.Builder(null, strings.getString(R.string.relay_stop), stop).build())
             .build()
         try {
             startForeground(ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE)

@@ -16,6 +16,8 @@ import app.hushh.store.SealedStore
 import app.hushh.store.openStore
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
@@ -49,17 +51,17 @@ typealias StartRadio = (MeshCore, Messaging) -> Radio
  * The core thread (ADR-0003, #70): the Mesh core, Identity and Messaging run together on one serial
  * [dispatcher], with no locks on their state. Everything that touches it runs there: the tick loop,
  * about every 100 ms; the radio adapter's callbacks; and the UI's actions, sent with [post]. The UI
- * observes Messaging's state flow and [me], and asks anything else with [ask].
+ * observes Messaging's state flow and [me], and asks anything else with [ask]. Time comes only from
+ * [clock], read once per tick.
  *
- * Storage is loaded on [io] and the result comes back to the core thread as an event. Writes stay on
- * the core thread: each is one small file, replaced atomically.
+ * Storage is loaded in the background and the result comes back to the core thread as an event.
+ * Writes stay on the core thread: each is one small file, replaced atomically.
  */
-class Core(
-    private val dispatcher: CoroutineDispatcher,
-    private val clock: () -> Long,
-    private val io: CoroutineDispatcher = Dispatchers.Default,
-) {
+class Core(private val dispatcher: CoroutineDispatcher, private val clock: () -> Long) {
     private val scope = CoroutineScope(SupervisorJob() + dispatcher)
+
+    /** Where storage is loaded and deleted, off the core thread. */
+    private val io = Dispatchers.Default
 
     val identity: IdentityCore
     val mesh: MeshCore
@@ -68,7 +70,8 @@ class Core(
 
     /** Where this phone's Identity was loaded from, once unlocked. */
     private var store: SealedStore? = null
-    private var unlocking = false
+    /** Loading the store, until it is done. */
+    private var unlocking: Job? = null
 
     private val _me = MutableStateFlow<Me?>(null)
 
@@ -137,9 +140,8 @@ class Core(
      * Without storage, a fresh Identity per process.
      */
     fun unlock(storage: Storage?) = post {
-        if (unlocking) return@post
-        unlocking = true
-        scope.launch {
+        if (unlocking != null) return@post
+        unlocking = scope.launch {
             val (opened, loaded) = withContext(io) { openAndLoad(storage) }
             store = opened
             identity.unlock(loaded, opened)
@@ -200,6 +202,8 @@ class Core(
      */
     suspend fun panicWipe(storage: Storage?, onKeysErased: () -> Unit) {
         withContext(dispatcher) {
+            // A first launch creating its key now finishes before the wipe, so nothing is written after it.
+            unlocking?.cancelAndJoin()
             radio?.close()
             _me.value?.identity?.erase()
             store?.erase()

@@ -161,7 +161,7 @@ internal fun <T> SegmentedPicker(options: List<T>, selected: T, label: @Composab
             for (option in options) {
                 val on = option == selected
                 Box(
-                    Modifier.weight(1f).heightIn(min = TOUCH - 8.dp).clip(RoundedCornerShape(10.dp))
+                    Modifier.weight(1f).heightIn(min = TOUCH).clip(RoundedCornerShape(10.dp))
                         .background(if (on) MaterialTheme.colorScheme.background else Color.Transparent)
                         .clickable { onSelect(option) }
                         .padding(horizontal = 6.dp, vertical = 10.dp),

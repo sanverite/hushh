@@ -223,13 +223,12 @@ internal fun SettingRow(
 private fun NicknameSheet(nickname: String, onDismiss: () -> Unit, onSave: (String) -> Unit) {
     var text by remember { mutableStateOf(nickname) }
     fun save() {
-        val trimmed = text.trim()
-        if (trimmed.isNotEmpty() && trimmed != nickname) onSave(trimmed) else onDismiss()
+        newNickname(text, nickname)?.let(onSave) ?: onDismiss()
     }
     Sheet(onDismiss) {
         OutlinedTextField(
             value = text,
-            onValueChange = { if (it.encodeToByteArray().size <= MAX_NICKNAME_BYTES) text = it },
+            onValueChange = { if (fitsNickname(it)) text = it },
             label = { Text(stringResource(Res.string.settings_nickname)) },
             supportingText = { Text(stringResource(Res.string.settings_nickname_hint)) },
             singleLine = true,
@@ -243,7 +242,13 @@ private fun NicknameSheet(nickname: String, onDismiss: () -> Unit, onSave: (Stri
 }
 
 /** An announce carries the Nickname in a one-byte-length TLV. */
-internal const val MAX_NICKNAME_BYTES = 255
+private const val MAX_NICKNAME_BYTES = 255
+
+/** Whether [text] fits as a Nickname. */
+internal fun fitsNickname(text: String) = text.encodeToByteArray().size <= MAX_NICKNAME_BYTES
+
+/** The Nickname to save from what was typed, trimmed; null to keep [current], as for an empty one. */
+internal fun newNickname(text: String, current: String) = text.trim().takeIf { it.isNotEmpty() && it != current }
 
 /** System, English or हिन्दी: each language in its own script. */
 internal val Language.label

@@ -140,7 +140,7 @@ interface BackgroundRelay {
 }
 
 /** The running Core, kept across activity recreation. Read and written on the main thread only. */
-private var running: Core? = null
+private var processCore: Core? = null
 
 /**
  * The app. [coreDispatcher] is the platform's core thread (#70): a serial dispatcher off the main
@@ -157,43 +157,45 @@ fun App(
     startRadio: StartRadio? = null,
 ) {
     Localized(language) { MaterialTheme(colorScheme = if (isSystemInDarkTheme()) DarkColors else LightColors) {
-        var mesh by remember { mutableStateOf<Core?>(null) }
+        var core by remember { mutableStateOf<Core?>(null) }
         var erasing by remember { mutableStateOf(false) }
         // Starts the Core, and again once a Panic Wipe has deleted every file.
         LaunchedEffect(erasing) {
             if (erasing) return@LaunchedEffect
             if (!LibsodiumInitializer.isInitialized()) LibsodiumInitializer.initialize()
-            mesh = running ?: Core(coreDispatcher, clock = { Clock.System.now().toEpochMilliseconds() }).also {
-                running = it
+            core = processCore ?: Core(coreDispatcher, clock = { Clock.System.now().toEpochMilliseconds() }).also {
+                processCore = it
                 it.start()
                 it.unlock(storage)
             }
         }
-        val state = mesh?.messaging?.state?.collectAsState()?.value
+        val state = core?.messaging?.state?.collectAsState()?.value
         LaunchedEffect(state?.language) { language = state?.language ?: Language.System }
         // The radio starts once first launch is done: on iOS, starting it is what asks for Bluetooth.
-        LaunchedEffect(mesh, state?.started) { if (state?.started == true && startRadio != null) mesh?.startRadio(startRadio) }
-        // Background relaying runs once first launch is done, while Settings has it on.
-        LaunchedEffect(mesh, state?.started, state?.backgroundRelay) {
-            val core = mesh ?: return@LaunchedEffect
-            if (state?.started == true && state.backgroundRelay) {
-                relay?.start { core.post { messaging.setBackgroundRelay(false) } }
-            } else if (state != null) {
-                relay?.stop()
-            }
-        }
+        LaunchedEffect(core, state?.started) { if (state?.started == true && startRadio != null) core?.startRadio(startRadio) }
         // Notifies only in the background, and opening the app clears it.
         val lifecycle by LocalLifecycleOwner.current.lifecycle.currentStateAsState()
         val foreground = lifecycle.isAtLeast(Lifecycle.State.RESUMED)
         val newMessageText = stringResource(Res.string.notification_new_message)
         LaunchedEffect(foreground) { if (foreground) notifications?.clear() }
-        LaunchedEffect(mesh, foreground, newMessageText) {
-            mesh?.newMessage = { if (!foreground) notifications?.show(newMessageText) }
-            mesh?.messagesExpired = { notifications?.clear() }
+        // Background relaying runs once first launch is done, while Settings has it on. Tried again on
+        // each return to the app, as after allowing Bluetooth in system settings, and on a language
+        // change, which redraws its notification.
+        LaunchedEffect(core, state?.started, state?.backgroundRelay, foreground, state?.language) {
+            val running = core ?: return@LaunchedEffect
+            if (state?.started == true && state.backgroundRelay) {
+                relay?.start { running.post { messaging.setBackgroundRelay(false) } }
+            } else if (state != null) {
+                relay?.stop()
+            }
+        }
+        LaunchedEffect(core, foreground, newMessageText) {
+            core?.newMessage = { if (!foreground) notifications?.show(newMessageText) }
+            core?.messagesExpired = { notifications?.clear() }
         }
         val scope = rememberCoroutineScope()
         // The Nickname shown in Settings and on first launch. A change is saved at once and sent in the next announce.
-        val me = mesh?.me?.collectAsState()?.value
+        val me = core?.me?.collectAsState()?.value
         var nickname by remember(me) { mutableStateOf(me?.nickname ?: "") }
         var tab by rememberSaveable { mutableStateOf(Tab.Nearby) }
         var holding by remember { mutableStateOf(false) }
@@ -206,19 +208,19 @@ fun App(
         var groupInfo by rememberSaveable { mutableStateOf(false) }
         var picking by rememberSaveable { mutableStateOf<Picking?>(null) }
         // This phone's code, made again every minute so it is always well inside bitchat's ± 5 min.
-        val code by produceState<String?>(null, mesh, me) {
+        val code by produceState<String?>(null, core, me) {
             while (true) {
-                value = mesh?.ask { identity.myQr()?.url() }
+                value = core?.ask { identity.myQr()?.url() }
                 delay(if (value == null) 1_000 else 60_000)
             }
         }
         val wipe = wipe@{
-            val wiped = mesh ?: return@wipe
-            running = null
+            val wiped = core ?: return@wipe
+            processCore = null
             relay?.stop()
             scope.launch(start = CoroutineStart.UNDISPATCHED) {
                 wiped.panicWipe(storage) {
-                    mesh = null
+                    core = null
                     erasing = true
                     tab = Tab.Nearby
                     verifying = false
@@ -236,8 +238,8 @@ fun App(
             return@MaterialTheme
         }
         // First launch, and again after Panic Wipe: until Start.
-        if (mesh != null && me != null && state?.started == false) {
-            val running = mesh!!
+        val firstRun = core
+        if (firstRun != null && me != null && state?.started == false) {
             var grants by remember { mutableStateOf(permissions?.asked.orEmpty().associateWith { Grant.Pending }) }
             // Checked again on every return to the app, as after fixing one in system settings.
             LaunchedEffect(foreground) { if (foreground && permissions != null) grants = permissions.check() }
@@ -247,7 +249,7 @@ fun App(
                     logo = { PanicLogo(holding, { holding = it }, wipe) },
                     onNicknameChange = { new ->
                         nickname = new
-                        running.post { saveNickname(new) }
+                        firstRun.post { saveNickname(new) }
                     },
                     onAllow = { permission ->
                         scope.launch {
@@ -256,13 +258,13 @@ fun App(
                         }
                     },
                     onFix = { permissions?.openSettings() },
-                    onStart = { running.post { messaging.start() } },
+                    onStart = { firstRun.post { messaging.start() } },
                 )
                 if (holding) HoldHint(Modifier.align(Alignment.TopCenter).statusBarsPadding())
             }
             return@MaterialTheme
         }
-        val running = mesh
+        val running = core
         if (verifying && running != null && me != null) {
             val verifyResult by running.verifyResult.collectAsState()
             val leave = {

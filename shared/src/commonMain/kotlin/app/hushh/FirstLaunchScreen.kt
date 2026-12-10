@@ -101,8 +101,7 @@ fun FirstLaunchScreen(
     var text by remember(nickname) { mutableStateOf(nickname) }
     val focus = LocalFocusManager.current
     fun save() {
-        val trimmed = text.trim()
-        if (trimmed.isNotEmpty() && trimmed != nickname) onNicknameChange(trimmed) else text = nickname
+        newNickname(text, nickname)?.let(onNicknameChange) ?: run { text = nickname }
     }
     Surface(Modifier.fillMaxSize()) { Column(Modifier.statusBarsPadding().navigationBarsPadding().padding(horizontal = 20.dp)) {
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
@@ -115,7 +114,7 @@ fun FirstLaunchScreen(
             Spacer(Modifier.size(20.dp))
             OutlinedTextField(
                 value = text,
-                onValueChange = { if (it.encodeToByteArray().size <= MAX_NICKNAME_BYTES) text = it },
+                onValueChange = { if (fitsNickname(it)) text = it },
                 label = { Text(stringResource(Res.string.first_nickname)) },
                 trailingIcon = { Icon(Icons.Outlined.Edit, contentDescription = null, tint = MaterialTheme.colorScheme.primary) },
                 singleLine = true,
