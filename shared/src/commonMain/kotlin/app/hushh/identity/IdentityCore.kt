@@ -2,6 +2,8 @@ package app.hushh.identity
 
 import app.hushh.mesh.LocalPeer
 import app.hushh.mesh.MeshEvent
+import app.hushh.mesh.Packet
+import app.hushh.mesh.PeerId
 import app.hushh.store.SealedStore
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.builtins.ListSerializer
@@ -14,8 +16,16 @@ import kotlinx.serialization.json.Json
  *
  * It knows every Identity heard since launch and the ones Messaging keeps; only kept ones are
  * stored. A known Identity's signing key is pinned: an announce with another one is rejected.
+ *
+ * Noise sessions (FR-4) are memory only, started lazily, one handshake in flight per Peer. It sends
+ * handshake messages through [send] (the Mesh's send to Peer) and reports [IdentityEvent]s. It never
+ * holds plaintext waiting for a session: Messaging's outbox resends after session ready. Time
+ * arrives only through [tick].
  */
-class IdentityCore {
+class IdentityCore(
+    private val send: (to: PeerId, type: Int, payload: ByteArray) -> Unit = { _, _, _ -> },
+    private val events: (IdentityEvent) -> Unit = {},
+) {
     var me: Me? = null
         private set
 
@@ -43,7 +53,36 @@ class IdentityCore {
         }
     }
 
+    private var now = 0L
+
+    /** Established sessions, by the Peer ID they were made with. */
+    private val sessions = mutableMapOf<PeerId, Session>()
+
+    /** Handshakes in flight, at most one per Peer. */
+    private val handshakes = mutableMapOf<PeerId, Handshake>()
+
+    /** When handshakes started (ours or theirs) and transport messages arrived, for the rate limits. */
+    private val handshakeTimes = mutableListOf<Pair<PeerId, Long>>()
+    private val messageTimes = mutableListOf<Pair<PeerId, Long>>()
+
+    private class Session(val transport: NoiseTransport, val remote: Fingerprint, val establishedAt: Long)
+
+    /** [target] is who we meant to reach, when known: told of failure, and the only static key accepted. */
+    private class Handshake(val noise: NoiseHandshake, val initiator: Boolean, val startedAt: Long, val target: Fingerprint?)
+
+    /** Advances time: handshakes with no answer fail, 10 s as initiator and 20 s as responder. */
+    fun tick(now: Long) {
+        this.now = now
+        for ((peer, handshake) in handshakes.toList()) {
+            val timeout = if (handshake.initiator) INITIATOR_TIMEOUT else RESPONDER_TIMEOUT
+            if (now - handshake.startedAt < timeout) continue
+            handshakes.remove(peer)
+            if (handshake.initiator) handshake.target?.let { events(IdentityEvent.SessionFailed(it)) }
+        }
+    }
+
     fun onMeshEvent(event: MeshEvent) {
+        if (event is MeshEvent.PacketReceived && event.packet.type == Packet.TYPE_NOISE_HANDSHAKE) receiveHandshake(event.packet)
         if (event !is MeshEvent.PeerAnnounced) return
         val heard = KnownIdentity(event.noisePublicKey, event.signingPublicKey, event.nickname)
         val before = known[heard.fingerprint]
@@ -66,6 +105,103 @@ class IdentityCore {
     /** For the Mesh: the signing key pinned for a Noise key, if this Identity is known. */
     fun pinnedSigningKey(noisePublicKey: ByteArray): ByteArray? = known[Fingerprint.of(noisePublicKey)]?.signingPublicKey
 
+    /**
+     * Noise bytes carrying [plaintext] for [to], for the Mesh's send to Peer; null if not ready. With no
+     * session, or one over 24 h old, it starts a handshake, then reports session ready or failed.
+     */
+    fun encrypt(to: Fingerprint, plaintext: ByteArray): ByteArray? {
+        if (me == null) return null
+        val session = sessions[to.peerId]
+        if (session != null && session.remote == to && now - session.establishedAt < SESSION_LIFETIME) {
+            return session.transport.encrypt(plaintext)
+        }
+        startHandshake(to.peerId, to)
+        return null
+    }
+
+    /**
+     * Opens a Noise transport message received for this phone: the plaintext and its sender's
+     * verified fingerprint, or null. With no session it starts a handshake. A message that fails to
+     * open is dropped and the session kept, as bitchat: bitchat sends Noise packets unsigned, so
+     * anyone could otherwise end a session with one forged packet.
+     */
+    fun decrypt(packet: Packet): Decrypted? {
+        if (me == null || packet.type != Packet.TYPE_NOISE_ENCRYPTED) return null
+        val peer = PeerId(packet.senderId)
+        val session = sessions[peer]
+        if (session == null) {
+            startHandshake(peer, known.values.firstOrNull { it.fingerprint.peerId == peer }?.fingerprint)
+            return null
+        }
+        if (!allowed(messageTimes, peer, MESSAGE_WINDOW, MESSAGES_PER_PEER, MESSAGES_IN_ALL)) return null
+        return try {
+            Decrypted(session.remote, session.transport.decrypt(packet.payload))
+        } catch (e: Exception) {
+            null
+        }
+    }
+
+    private fun startHandshake(peer: PeerId, target: Fingerprint?) {
+        val me = me ?: return
+        if (peer in handshakes) return
+        if (!allowed(handshakeTimes, peer, HANDSHAKE_WINDOW, HANDSHAKES_PER_PEER, HANDSHAKES_IN_ALL)) {
+            target?.let { events(IdentityEvent.SessionFailed(it)) }
+            return
+        }
+        val noise = NoiseHandshake(initiator = true, localStatic = me.identity.noisePrivateKey())
+        handshakes[peer] = Handshake(noise, initiator = true, now, target)
+        send(peer, Packet.TYPE_NOISE_HANDSHAKE, noise.writeMessage())
+    }
+
+    /**
+     * A handshake message for this phone. A first message starts a responder handshake, replacing
+     * any session only once it completes. When both sides start at once, as bitchat, the lower Peer
+     * ID stays initiator and the other answers. Other bytes with no handshake in flight are ignored.
+     */
+    private fun receiveHandshake(packet: Packet) {
+        val me = me ?: return
+        val peer = PeerId(packet.senderId)
+        var handshake = handshakes[peer]
+        if (packet.payload.size == FIRST_MESSAGE_SIZE) {
+            if (handshake != null && handshake.initiator && me.identity.peerId.hex < peer.hex) return
+            if (!allowed(handshakeTimes, peer, HANDSHAKE_WINDOW, HANDSHAKES_PER_PEER, HANDSHAKES_IN_ALL)) return
+            val noise = NoiseHandshake(initiator = false, localStatic = me.identity.noisePrivateKey())
+            // A yielded initiator's target still hears session ready or failed.
+            handshake = Handshake(noise, initiator = false, now, handshake?.target)
+            handshakes[peer] = handshake
+        }
+        if (handshake == null) return
+        try {
+            handshake.noise.readMessage(packet.payload)
+            if (handshake.noise.isMyTurn) send(peer, Packet.TYPE_NOISE_HANDSHAKE, handshake.noise.writeMessage())
+            if (handshake.noise.isComplete) complete(peer, handshake)
+        } catch (e: NoiseException) {
+            fail(peer, handshake)
+        }
+    }
+
+    /** A complete handshake becomes the session, if its static key is the Peer's and the one we meant to reach. */
+    private fun complete(peer: PeerId, handshake: Handshake) {
+        val remote = Fingerprint.of(handshake.noise.remoteStatic ?: return fail(peer, handshake))
+        if (remote.peerId != peer || (handshake.target != null && handshake.target != remote)) return fail(peer, handshake)
+        handshakes.remove(peer)
+        sessions[peer] = Session(handshake.noise.split(), remote, now)
+        events(IdentityEvent.SessionReady(remote))
+    }
+
+    private fun fail(peer: PeerId, handshake: Handshake) {
+        handshakes.remove(peer)
+        handshake.target?.let { events(IdentityEvent.SessionFailed(it)) }
+    }
+
+    /** Counts one more event for [peer] in [times] if under both limits for the [window]. */
+    private fun allowed(times: MutableList<Pair<PeerId, Long>>, peer: PeerId, window: Long, perPeer: Int, inAll: Int): Boolean {
+        times.removeAll { now - it.second >= window }
+        if (times.size >= inAll || times.count { it.first == peer } >= perPeer) return false
+        times += peer to now
+        return true
+    }
+
     /** Signs packet bytes for the Mesh, which signs only while unlocked. */
     fun sign(data: ByteArray): ByteArray = checkNotNull(me) { "Identity is locked" }.identity.sign(data)
 
@@ -84,8 +220,32 @@ class IdentityCore {
 
     private companion object {
         const val PEOPLE = "people"
+
+        /** An XX first message is the bare ephemeral key. */
+        const val FIRST_MESSAGE_SIZE = 32
+        const val INITIATOR_TIMEOUT = 10_000L
+        const val RESPONDER_TIMEOUT = 20_000L
+        const val SESSION_LIFETIME = 24 * 60 * 60 * 1000L
+        const val HANDSHAKE_WINDOW = 60_000L
+        const val HANDSHAKES_PER_PEER = 10
+        const val HANDSHAKES_IN_ALL = 30
+        const val MESSAGE_WINDOW = 1_000L
+        const val MESSAGES_PER_PEER = 100
+        const val MESSAGES_IN_ALL = 500
     }
 }
+
+/** What Identity tells Messaging. */
+sealed interface IdentityEvent {
+    /** Messages to [fingerprint] can be encrypted now: resend what waits for it. */
+    data class SessionReady(val fingerprint: Fingerprint) : IdentityEvent
+
+    /** No session with [fingerprint] for now; the outbox tries again later. */
+    data class SessionFailed(val fingerprint: Fingerprint) : IdentityEvent
+}
+
+/** A Noise message opened: its plaintext and the fingerprint the session proved it came from. */
+class Decrypted(val from: Fingerprint, val plaintext: ByteArray)
 
 /** Another Identity this phone knows: its keys, with the signing key pinned, and the last Nickname it announced. */
 class KnownIdentity(val noisePublicKey: ByteArray, val signingPublicKey: ByteArray, val nickname: String) {

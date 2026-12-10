@@ -155,7 +155,8 @@ typealias StartRadio = (MeshCore, NearbyFeed) -> Radio
  */
 private suspend fun startMesh(startRadio: StartRadio?): Mesh = starting.withLock { started ?: run {
     LibsodiumInitializer.initialize()
-    val identity = IdentityCore()
+    var mesh: MeshCore? = null
+    val identity = IdentityCore(send = { to, type, payload -> mesh?.sendToPeer(to, type, payload) })
     val feed = NearbyFeed()
     var radio: Radio? = null
     val core = MeshCore(
@@ -167,6 +168,7 @@ private suspend fun startMesh(startRadio: StartRadio?): Mesh = starting.withLock
         },
         pinnedSigningKey = identity::pinnedSigningKey,
     )
+    mesh = core
     radio = startRadio?.invoke(core, feed)
     Mesh(core, identity, feed, radio).also { started = it }
 } }
@@ -227,7 +229,9 @@ fun App(storage: Storage? = null, startRadio: StartRadio? = null) {
         LaunchedEffect(mesh) {
             val running = mesh ?: return@LaunchedEffect
             while (true) {
-                running.core.tick(Clock.System.now().toEpochMilliseconds())
+                val now = Clock.System.now().toEpochMilliseconds()
+                running.core.tick(now)
+                running.identity.tick(now)
                 delay(100)
             }
         }

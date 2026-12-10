@@ -342,7 +342,9 @@ class MeshCore(
             reassemble(linkId, packet)
         } else {
             val signingKey = peers[sender]?.signingKey
-            if (signingKey != null && !hasValidSignature(packet, signingKey)) return
+            // bitchat sends Noise packets unsigned, since Noise authenticates them; a signature that is there must hold.
+            val mustBeSigned = packet.type !in NOISE_TYPES || packet.signature != null
+            if (signingKey != null && mustBeSigned && !hasValidSignature(packet, signingKey)) return
             verified = signingKey != null
             val forMe = ownId != null && packet.recipientId?.let { PeerId(it) } == ownId
             // Only what Messaging handles goes up: Noise packets for this phone, and Nearby posts.
@@ -725,8 +727,8 @@ class MeshCore(
         const val FEW_LINKS = 2
 
         /** bitchat's noiseHandshake: relayed faster than other directed packets, so sessions set up quickly. */
-        const val TYPE_NOISE_HANDSHAKE = 0x10
-        const val TYPE_NOISE_ENCRYPTED = 0x11
+        const val TYPE_NOISE_HANDSHAKE = Packet.TYPE_NOISE_HANDSHAKE
+        const val TYPE_NOISE_ENCRYPTED = Packet.TYPE_NOISE_ENCRYPTED
 
         /** A Link's write size until the adapter reports one: bitchat's default fragment size plus framing. */
         const val DEFAULT_WRITE_SIZE = 512

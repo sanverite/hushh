@@ -2,6 +2,7 @@ package app.hushh.mesh
 
 import app.hushh.identity.Identity
 import app.hushh.identity.IdentityCore
+import app.hushh.identity.IdentityEvent
 import app.hushh.identity.Me
 import app.hushh.store.SealedStore
 import com.ionspin.kotlin.crypto.LibsodiumInitializer
@@ -33,7 +34,8 @@ class TestPhone(
     private val store: SealedStore? = null,
 ) {
     val self = LocalPeer(nickname, identity.noisePublicKey, identity.signingPublicKey)
-    val identityCore = IdentityCore()
+    val identityEvents = mutableListOf<IdentityEvent>()
+    val identityCore = IdentityCore(send = { to, type, payload -> core.sendToPeer(to, type, payload) }, events = { identityEvents += it })
     val feed = NearbyFeed()
     val events = mutableListOf<MeshEvent>()
     val sent = mutableListOf<RadioCommand>()
@@ -70,6 +72,12 @@ class TestPhone(
 
     val state get() = feed.state.value
 
+    /** Time for both cores. */
+    fun tick(now: Long) {
+        core.tick(now)
+        identityCore.tick(now)
+    }
+
     private val linksUp = mutableSetOf<String>()
 
     /** Reports [link] as up, once. */
@@ -93,19 +101,23 @@ val RadioCommand.bytes: ByteArray
     get() = (this as RadioCommand.Write).bytes
 
 /** Phones wired along [edges]; phone i reaches phone j on its Link "i-j", so no two phones share a Link ID. */
-class TestMesh(val phones: List<TestPhone>, edges: List<Pair<Int, Int>>) {
+class TestMesh(phones: List<TestPhone>, private val edges: List<Pair<Int, Int>>) {
     constructor(size: Int, edges: List<Pair<Int, Int>>, locked: Set<Int> = emptySet()) :
         this(List(size) { TestPhone("phone-$it", locked = it in locked) }, edges)
 
-    init {
-        phones.forEachIndexed { i, phone ->
-            phone.radio = { command ->
-                if (command is RadioCommand.Write) {
-                    val j = command.linkId.substringAfter("-").toInt()
-                    phones[j].receive("$j-$i", command.bytes)
-                }
+    val phones = phones.toMutableList()
+
+    private fun wire(i: Int) {
+        phones[i].radio = { command ->
+            if (command is RadioCommand.Write) {
+                val j = command.linkId.substringAfter("-").toInt()
+                phones[j].receive("$j-$i", command.bytes)
             }
         }
+    }
+
+    init {
+        phones.indices.forEach(::wire)
         for ((a, b) in edges) connect(a, b)
         // Announces sent while wiring reached only the Links up so far. A tick sends a fresh one
         // (new timestamp, so a new packet ID) across the whole Mesh.
@@ -127,11 +139,21 @@ class TestMesh(val phones: List<TestPhone>, edges: List<Pair<Int, Int>>) {
         phones[to].linkUp("$to-$from", incoming = true)
     }
 
+    /** Rebuilds phone [i] as after an app restart: the same Identity, nothing in memory, the same Links. */
+    fun restart(i: Int): TestPhone {
+        val old = phones[i]
+        phones[i] = TestPhone(old.nickname, old.identity)
+        wire(i)
+        phones[i].tick(now)
+        for ((a, b) in edges) if (a == i || b == i) connect(a, b)
+        return phones[i]
+    }
+
     /** Ticks every phone in 10 ms steps for [millis], by default long enough for every scheduled Relay. */
     fun settle(millis: Long = 1_000) {
         repeat((millis / 10).toInt()) {
             now += 10
-            for (phone in phones) phone.core.tick(now)
+            for (phone in phones) phone.tick(now)
         }
     }
 
@@ -158,7 +180,7 @@ class PhoneOnLinks(links: List<String>) {
 
     fun tick(time: Long) {
         now = time
-        core.tick(time)
+        phone.tick(time)
     }
 
     /**
@@ -179,8 +201,8 @@ class PhoneOnLinks(links: List<String>) {
     }
 
     /** A packet of [type] from [from] to [to], signed, one hop from its sender. */
-    fun directed(from: Identity, to: PeerId, type: Int, ttl: Int = Packet.TTL): Packet {
-        val packet = Packet(type, from.peerId.toBytes(), now, "sealed".encodeToByteArray(), ttl = ttl, recipientId = to.toBytes())
+    fun directed(from: Identity, to: PeerId, type: Int, ttl: Int = Packet.TTL, payload: ByteArray = "sealed".encodeToByteArray()): Packet {
+        val packet = Packet(type, from.peerId.toBytes(), now, payload, ttl = ttl, recipientId = to.toBytes())
         return packet.signedBy(from)
     }
 
