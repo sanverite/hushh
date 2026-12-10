@@ -5,6 +5,7 @@ import app.hushh.identity.Fingerprint
 import app.hushh.identity.IdentityCore
 import app.hushh.identity.IdentityEvent
 import app.hushh.identity.Me
+import app.hushh.messaging.Messaging
 import app.hushh.store.SealedStore
 import com.ionspin.kotlin.crypto.LibsodiumInitializer
 import kotlinx.coroutines.test.runTest
@@ -24,8 +25,8 @@ fun goldenIdentity() = Identity.fromSeeds(
 )
 
 /**
- * A real Mesh core and Identity module, the Nearby feed built from the core's events, and everything
- * it emitted. A [locked] phone's keystore can't be read yet, until [unlock]. With a [store], Identity
+ * A real Mesh core, Identity module and Messaging module, wired as in the app, and everything the
+ * core emitted. A [locked] phone's keystore can't be read yet, until [unlock]. With a [store], Identity
  * keeps what it stores there, as on a phone.
  */
 class TestPhone(
@@ -37,8 +38,14 @@ class TestPhone(
 ) {
     val self = LocalPeer(nickname, identity.noisePublicKey, identity.signingPublicKey)
     val identityEvents = mutableListOf<IdentityEvent>()
-    val identityCore = IdentityCore(send = { to, type, payload -> core.sendToPeer(to, type, payload) }, events = { identityEvents += it }, blocked = blocked)
-    val feed = NearbyFeed()
+    val identityCore = IdentityCore(
+        send = { to, type, payload -> core.sendToPeer(to, type, payload) },
+        events = {
+            identityEvents += it
+            messaging.onIdentityEvent(it)
+        },
+        blocked = blocked,
+    )
     val events = mutableListOf<MeshEvent>()
     val sent = mutableListOf<RadioCommand>()
 
@@ -60,24 +67,30 @@ class TestPhone(
         events = {
             events += it
             identityCore.onMeshEvent(it)
-            feed.onEvent(it)
+            messaging.onMeshEvent(it)
         },
         pinnedSigningKey = identityCore::pinnedSigningKey,
     )
+
+    val messaging: Messaging = Messaging(core, identityCore)
 
     init {
         if (!locked) unlock()
     }
 
-    /** The keystore can be read now: the saved Identity reaches the Identity module. */
-    fun unlock() = identityCore.unlock(Me(identity, nickname), store)
+    /** The keystore can be read now: the saved Identity reaches the Identity module, and Messaging loads. */
+    fun unlock() {
+        identityCore.unlock(Me(identity, nickname), store)
+        messaging.unlock(store)
+    }
 
-    val state get() = feed.state.value
+    val state get() = messaging.state.value
 
     /** Time for both cores. */
     fun tick(now: Long) {
         core.tick(now)
         identityCore.tick(now)
+        messaging.tick(now)
     }
 
     private val linksUp = mutableSetOf<String>()
@@ -93,7 +106,7 @@ class TestPhone(
         core.bytesReceived(link, bytes)
     }
 
-    fun post(text: String) = feed.post(core, nickname, text)
+    fun post(text: String) = messaging.post(text)
 }
 
 fun Packet.signedBy(identity: Identity) = copy(signature = identity.sign(bytesForSigning()!!))

@@ -84,7 +84,7 @@ import app.hushh.mesh.MeshCore
 import app.hushh.mesh.MeshEvent
 import app.hushh.mesh.Packet
 import app.hushh.mesh.PeerId
-import app.hushh.mesh.NearbyFeed
+import app.hushh.messaging.Messaging
 import app.hushh.mesh.RadioCommand
 import com.ionspin.kotlin.crypto.LibsodiumInitializer
 import kotlinx.coroutines.delay
@@ -129,8 +129,8 @@ private val LightColors = lightColorScheme(
 /** Where the app keeps its sealed store: the platform keystore and a folder. */
 class Storage(val keystore: Keystore, val dirPath: String)
 
-/** The Mesh core, the Identity module, the Nearby feed built from the core's events, and the radio. */
-private class Mesh(val core: MeshCore, val identity: IdentityCore, val feed: NearbyFeed, val radio: Radio?) {
+/** The Mesh core, the Identity and Messaging modules, and the radio. */
+private class Mesh(val core: MeshCore, val identity: IdentityCore, val messaging: Messaging, val radio: Radio?) {
     /** Where this phone's Identity was loaded from, once unlocked. */
     var store: SealedStore? = null
 
@@ -163,6 +163,7 @@ private class Mesh(val core: MeshCore, val identity: IdentityCore, val feed: Nea
             is IdentityEvent.VerificationFailed -> if (checking) verifyResult = VerifyResult.NoMatch
             else -> {}
         }
+        messaging.onIdentityEvent(event)
     }
 }
 
@@ -182,9 +183,9 @@ interface Radio {
 
 /**
  * Starts the platform's Bluetooth adapter for a core. It may report what the Nearby screen shows
- * about the radio through the feed.
+ * about the radio through Messaging.
  */
-typealias StartRadio = (MeshCore, NearbyFeed) -> Radio
+typealias StartRadio = (MeshCore, Messaging) -> Radio
 
 /**
  * Starts the Mesh core with a locked Identity, and the Bluetooth adapter: until [unlock], the Mesh
@@ -195,22 +196,23 @@ private suspend fun startMesh(startRadio: StartRadio?): Mesh = starting.withLock
     var mesh: MeshCore? = null
     var holder: Mesh? = null
     val identity = IdentityCore(send = { to, type, payload -> mesh?.sendToPeer(to, type, payload) }, events = { holder?.onIdentityEvent(it) })
-    val feed = NearbyFeed()
+    var messaging: Messaging? = null
     var radio: Radio? = null
     val core = MeshCore(
         identity::self, identity::sign, identity::verify,
         radio = { radio?.handle(it) },
         events = {
             identity.onMeshEvent(it)
-            feed.onEvent(it)
+            messaging?.onMeshEvent(it)
             // Until Messaging (#26) opens them, Noise messages are opened only for what Identity handles: verification.
             if (it is MeshEvent.PacketReceived && it.packet.type == Packet.TYPE_NOISE_ENCRYPTED) identity.decrypt(it.packet)
         },
         pinnedSigningKey = identity::pinnedSigningKey,
     )
     mesh = core
-    radio = startRadio?.invoke(core, feed)
-    Mesh(core, identity, feed, radio).also {
+    val built = Messaging(core, identity).also { messaging = it }
+    radio = startRadio?.invoke(core, built)
+    Mesh(core, identity, built, radio).also {
         holder = it
         started = it
     }
@@ -226,6 +228,7 @@ private suspend fun unlock(mesh: Mesh, storage: Storage?) = starting.withLock {
     val (store, me) = withContext(Dispatchers.Default) { openAndLoad(storage) }
     mesh.store = store
     mesh.identity.unlock(me, store)
+    mesh.messaging.unlock(store)
     mesh.verified = mesh.identity.verifiedPeerIds()
     mesh.me = me
 }
@@ -267,7 +270,7 @@ fun App(storage: Storage? = null, scanQr: ScanQr? = null, startRadio: StartRadio
         // Starts the Mesh, and again once a Panic Wipe has deleted every file.
         LaunchedEffect(erasing) { if (!erasing) mesh = startMesh(startRadio) }
         LaunchedEffect(mesh) { mesh?.let { unlock(it, storage) } }
-        val state = mesh?.feed?.state?.collectAsState()?.value
+        val state = mesh?.messaging?.state?.collectAsState()?.value
         val scope = rememberCoroutineScope()
         // Time reaches the core only through tick, about every 100 ms (the core thread comes in #70).
         LaunchedEffect(mesh) {
@@ -276,6 +279,7 @@ fun App(storage: Storage? = null, scanQr: ScanQr? = null, startRadio: StartRadio
                 val now = Clock.System.now().toEpochMilliseconds()
                 running.core.tick(now)
                 running.identity.tick(now)
+                running.messaging.tick(now)
                 delay(100)
             }
         }
@@ -338,10 +342,11 @@ fun App(storage: Storage? = null, scanQr: ScanQr? = null, startRadio: StartRadio
                 if (running != null && me != null && state != null) {
                     when (tab) {
                         Tab.Nearby -> NearbyScreen(
-                            state.nearby, state.discoverable, state.keepOpenHint,
-                            // Dismissed until the app restarts; remembering it longer waits for settings storage.
-                            onDismissKeepOpen = { running.feed.keepOpenHint(false) },
-                            onSend = { running.feed.post(running.core, nickname, it) },
+                            state.nearby, state.sharedNicknames, state.discoverable, state.keepOpenHint, state.nearbyNoticeSeen,
+                            // Dismissed until the app restarts.
+                            onDismissKeepOpen = { running.messaging.keepOpenHint(false) },
+                            onNoticeSeen = running.messaging::nearbyNoticeSeen,
+                            onSend = { running.messaging.post(it) },
                         )
                         Tab.People -> PeopleScreen(state.peers, running.verified)
                         Tab.Settings -> SettingsScreen(nickname, onVerify = { verifying = true }, onPanicWipe = wipe) { new ->

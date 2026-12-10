@@ -34,7 +34,7 @@ import android.os.ParcelUuid
 import android.os.PowerManager
 import android.os.SystemClock
 import app.hushh.mesh.MeshCore
-import app.hushh.mesh.NearbyFeed
+import app.hushh.messaging.Messaging
 import app.hushh.mesh.RadioCommand
 import androidx.core.content.ContextCompat
 import androidx.core.location.LocationManagerCompat
@@ -54,7 +54,7 @@ import java.util.UUID
  * object that our own writes also set, so in a rare race one received packet is lost.
  */
 @SuppressLint("MissingPermission") // every Bluetooth call happens only while hasPermissions() holds
-class AndroidRadio(private val context: Context, private val core: MeshCore, private val feed: NearbyFeed) : Radio {
+class AndroidRadio(private val context: Context, private val core: MeshCore, private val feed: Messaging) : Radio {
     private val main = Handler(Looper.getMainLooper())
     private val bluetooth = context.getSystemService(BluetoothManager::class.java)
     private val power = context.getSystemService(PowerManager::class.java)

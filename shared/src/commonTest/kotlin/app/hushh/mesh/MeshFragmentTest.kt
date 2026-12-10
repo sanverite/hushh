@@ -31,7 +31,8 @@ class MeshFragmentTest {
     fun aLongNearbyPostCrossesTheChainAndIsShownOnce() = withSodium {
         val mesh = TestMesh(3, listOf(0 to 1, 1 to 2))
         val text = CharArray(3_000) { ('a'..'z').random() }.concatToString()
-        mesh.phones[0].post(text)
+        // Longer than hushh's composer allows, as bitchat can send.
+        mesh.phones[0].core.sendBroadcast(Packet.TYPE_MESSAGE, text.encodeToByteArray())
         mesh.settle()
         for (phone in mesh.phones.drop(1)) assertEquals(listOf(text), phone.state.nearby.map { it.text })
     }

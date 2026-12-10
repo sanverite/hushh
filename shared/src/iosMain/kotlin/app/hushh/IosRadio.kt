@@ -1,7 +1,7 @@
 package app.hushh
 
 import app.hushh.mesh.MeshCore
-import app.hushh.mesh.NearbyFeed
+import app.hushh.messaging.Messaging
 import app.hushh.mesh.RadioCommand
 import kotlinx.cinterop.BetaInteropApi
 import kotlinx.cinterop.ExperimentalForeignApi
@@ -70,7 +70,7 @@ import platform.posix.memcpy
  * restored once the UI starts the Mesh again (starting the Mesh without UI is #70).
  */
 @OptIn(ExperimentalForeignApi::class, BetaInteropApi::class)
-class IosRadio(private val core: MeshCore, private val feed: NearbyFeed) :
+class IosRadio(private val core: MeshCore, private val feed: Messaging) :
     NSObject(), CBCentralManagerDelegateProtocol, CBPeripheralManagerDelegateProtocol, CBPeripheralDelegateProtocol {
 
     private lateinit var central: CBCentralManager
