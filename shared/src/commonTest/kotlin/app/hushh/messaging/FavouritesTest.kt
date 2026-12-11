@@ -35,6 +35,42 @@ class FavouritesTest {
     }
 
     @Test
+    fun someoneWithAConversationStaysInPeopleAwayUntilItIsAutoDeleted() = withSodium {
+        val mesh = mesh()
+        val (asha, bilal) = mesh.phones
+        bilal.messaging.sendDirect(asha.fingerprint, "hi")
+        mesh.settle(15_000)
+        mesh.disconnect(0, 1)
+        mesh.settle(61_000)
+        val away = asha.state.people.single { it.fingerprint == bilal.fingerprint }
+        assertFalse(away.reachable || away.favourite)
+        assertEquals(setOf(bilal.fingerprint), asha.state.unreadDirect, "the dot can be cleared from the row")
+        assertEquals(listOf("chen", "bilal"), asha.state.people.map { it.nickname })
+
+        val restarted = mesh.restart(0)
+        assertTrue(restarted.state.people.any { it.fingerprint == bilal.fingerprint }, "kept after a restart")
+        mesh.disconnect(0, 1)
+        restarted.messaging.setAutoDelete(AutoDelete.Hour)
+        mesh.settle(60 * 60 * 1_000L)
+        assertTrue(restarted.state.people.none { it.fingerprint == bilal.fingerprint }, "gone with the conversation")
+    }
+
+    @Test
+    fun someoneBlockedIsNotKeptForTheirConversationUnlessStarred() = withSodium {
+        val mesh = mesh()
+        val (asha, bilal) = mesh.phones
+        bilal.messaging.sendDirect(asha.fingerprint, "hi")
+        mesh.settle(15_000)
+        asha.messaging.setBlocked(bilal.fingerprint, true)
+        mesh.disconnect(0, 1)
+        mesh.settle(61_000)
+        assertTrue(asha.state.people.none { it.fingerprint == bilal.fingerprint })
+        assertFalse(asha.state.anyUnread)
+        asha.messaging.setFavourite(bilal.fingerprint, true)
+        assertTrue(asha.state.people.any { it.fingerprint == bilal.fingerprint })
+    }
+
+    @Test
     fun aStarredPersonStaysInFavouritesAfterTheyLeaveAndAfterARestartShownAway() = withSodium {
         val mesh = mesh()
         val asha = mesh.phones[0]

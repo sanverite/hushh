@@ -121,22 +121,6 @@ class NotificationsTest {
     }
 
     @Test
-    fun anUnreadDirectMessageCountsOnlyWhileItsSenderHasARowInPeople() = withSodium {
-        val mesh = pair()
-        val (asha, bilal) = mesh.phones
-        mesh.settle()
-        asha.messaging.sendDirect(bilal.fingerprint, "hi")
-        mesh.settle(15_000)
-        // Gone and not a Favourite: no row to open, so no dot that could never clear.
-        mesh.disconnect(0, 1)
-        mesh.settle(61_000)
-        assertFalse(bilal.state.anyUnread)
-        // Starred, they show as away, with the dot.
-        bilal.messaging.setFavourite(asha.fingerprint, true)
-        assertTrue(bilal.state.anyUnread)
-    }
-
-    @Test
     fun aWaitingInviteOrAnUnreadGroupMessageCountsAsUnread() = withSodium {
         val mesh = trio()
         val (asha, bilal, chen) = mesh.phones

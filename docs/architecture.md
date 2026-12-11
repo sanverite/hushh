@@ -22,7 +22,7 @@ hushh was redesigned from requirements up (2026-12-04 to 2026-12-05). The produc
 | FR-3 | Post to and read Nearby (public, every Peer in the Mesh). Nearby is held in memory only and lost when the app is killed | — |
 | FR-4 | Send and receive Direct Messages, end-to-end encrypted, with pending, delivered and read status. A message to an away Identity waits in the sender's outbox and is sent when that Identity is reachable again; other Peers do not store it | — |
 | FR-5 | Relay other Peers' packets, including bitchat packet types hushh does not show, without being able to read Direct Messages | — |
-| FR-6 | Favourite an Identity; People lists "nearby now" and "Favourites" (shown away when out of range) | — |
+| FR-6 | Favourite an Identity; People lists "nearby now" and "Away": Favourites and anyone with a Direct Message conversation, while out of range (#103) | — |
 | FR-7 | Verify an Identity in person by QR code | — |
 | FR-8 | Block an Identity: hide its Nearby posts and drop its Direct Messages locally. Its packets are still relayed | — |
 | FR-9 | Auto-delete stored messages after 1 h, 24 h (default) or 7 days | — |

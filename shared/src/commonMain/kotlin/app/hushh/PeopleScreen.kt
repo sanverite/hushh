@@ -33,7 +33,7 @@ import hushh.shared.generated.resources.groups_section
 import hushh.shared.generated.resources.people_empty_body
 import hushh.shared.generated.resources.people_empty_title
 import hushh.shared.generated.resources.people_favourite
-import hushh.shared.generated.resources.people_section_favourites
+import hushh.shared.generated.resources.people_section_away
 import hushh.shared.generated.resources.people_section_nearby
 import hushh.shared.generated.resources.people_status_away
 import hushh.shared.generated.resources.people_status_nearby
@@ -44,7 +44,7 @@ import org.jetbrains.compose.resources.stringResource
 /** A row in People's Groups section: a Group, or an invite waiting for Join. */
 class GroupRow(val id: String, val name: String, val detail: String, val dot: Boolean, val invite: Boolean)
 
-/** People: Groups and invites, everyone reachable now, then Favourites who are away, greyed. A dot marks [unread] Direct Messages. */
+/** People: Groups and invites, everyone reachable now, then Favourites and people with a conversation who are away, greyed. A dot marks [unread] Direct Messages. */
 @Composable
 fun PeopleScreen(
     groups: List<GroupRow>,
@@ -60,7 +60,8 @@ fun PeopleScreen(
         return
     }
     val (reachable, away) = people.partition { it.reachable }
-    val shared = reachable.groupBy { it.nickname }.filterValues { it.size > 1 }.keys
+    // Over everyone listed, away too, so two people sharing a Nickname are never drawn alike.
+    val shared = people.groupBy { it.nickname }.filterValues { it.size > 1 }.keys
     LazyColumn {
         item { Section(Res.string.groups_section, groups.size) }
         items(groups, key = { "group-" + it.id }) { GroupItem(it, onOpenGroup) }
@@ -70,8 +71,8 @@ fun PeopleScreen(
             items(reachable, key = { it.fingerprint.hex }) { Person(it, it.nickname in shared, it.fingerprint in unread, onOpen, onFavourite) }
         }
         if (away.isNotEmpty()) {
-            item { Section(Res.string.people_section_favourites, away.size) }
-            items(away, key = { it.fingerprint.hex }) { Person(it, false, it.fingerprint in unread, onOpen, onFavourite) }
+            item { Section(Res.string.people_section_away, away.size) }
+            items(away, key = { it.fingerprint.hex }) { Person(it, it.nickname in shared, it.fingerprint in unread, onOpen, onFavourite) }
         }
     }
 }
