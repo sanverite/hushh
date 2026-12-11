@@ -10,10 +10,10 @@
     <string name="first_start">Start chatting</string>
     <string name="perm_bluetooth">Bluetooth</string>
     <string name="perm_bluetooth_why">Finds phones near you and passes messages along.</string>
-    <string name="perm_bluetooth_denied">Without this, Neel can\'t find anyone. Tap to open settings.</string>
+    <string name="perm_bluetooth_denied">Without this, Neel can't find anyone. Tap to open settings.</string>
     <string name="perm_notifications">Notifications</string>
     <string name="perm_notifications_why">Tells you when a private message arrives — never what it says.</string>
-    <string name="perm_notifications_denied">Without this, you won\'t know when a private message arrives. Tap to open settings.</string>
+    <string name="perm_notifications_denied">Without this, you won't know when a private message arrives. Tap to open settings.</string>
     <string name="perm_background">Run in background</string>
     <string name="perm_background_why">Keeps relaying for others while your screen is off.</string>
     <string name="perm_background_denied">Without this, Neel stops relaying when your screen is off. Tap to open settings.</string>
@@ -22,6 +22,10 @@
     <string name="tab_settings">Settings</string>
     <string name="nearby_searching_title">Looking for people nearby…</string>
     <string name="nearby_searching_body">Messages travel phone to phone. The more people open Neel, the further they reach.</string>
+    <string name="nearby_status_searching">Looking for phones nearby…</string>
+    <string name="nearby_status_catching_up">Connected · catching up on missed posts…</string>
+    <string name="nearby_quiet_title">No posts yet</string>
+    <string name="nearby_quiet_body">You're connected. Posts from people nearby will show up here.</string>
     <string name="people_empty_title">No one nearby yet</string>
     <string name="people_empty_body">People show up here when their phone is in range. Star someone to keep them here when they leave.</string>
     <string name="nearby_count">%1$d nearby</string>
@@ -30,7 +34,9 @@
     <string name="nearby_bytes_left">%1$d left</string>
     <string name="nearby_notice">Nearby is public. Anyone around can read it, and your posts can be linked to you.</string>
     <string name="nearby_notice_got_it">Got it</string>
-    <string name="notification_new_message">New message</string>
+    <string name="notification_direct">💬 New private message</string>
+    <string name="notification_group">👥 New Group message</string>
+    <string name="notification_invite">📩 New Group invite</string>
     <!-- The in-app banner (#101): who or which Group, never the text. -->
     <string name="banner_direct">New message from %1$s</string>
     <string name="banner_group">New message in %1$s</string>
@@ -39,12 +45,13 @@
     <string name="nearby_block">Block</string>
     <string name="thread_more">More</string>
     <string name="thread_unblock">Unblock</string>
-    <string name="thread_blocked">You blocked them. Their messages don\'t reach you.</string>
+    <string name="thread_blocked">You blocked them. Their messages don't reach you.</string>
     <string name="nearby_keep_open">Keep Neel open in crowds — iPhones relay less in the background.</string>
     <string name="nearby_keep_open_dismiss">Got it</string>
-    <string name="nearby_undiscoverable">Your phone can\'t be discovered by others, but you can still reach them.</string>
+    <string name="nearby_undiscoverable">Your phone can't be discovered by others, but you can still reach them.</string>
+    <string name="bluetooth_off">Bluetooth is off or not allowed, so Neel can't reach anyone. Turn it on in Settings.</string>
     <string name="nearby_undiscoverable_why">Why?</string>
-    <string name="nearby_undiscoverable_reason">This phone\'s Bluetooth can\'t advertise, so other phones can\'t start a connection to it. It still connects to theirs and passes messages on.</string>
+    <string name="nearby_undiscoverable_reason">This phone's Bluetooth can't advertise, so other phones can't start a connection to it. It still connects to theirs and passes messages on.</string>
     <string name="people_section_nearby">Nearby now · %1$d</string>
     <string name="people_status_nearby">Nearby now</string>
     <string name="people_section_away">Away · %1$d</string>
@@ -56,11 +63,11 @@
     <string name="thread_unverified">Not verified</string>
     <string name="thread_nearby">nearby now</string>
     <string name="thread_away">away</string>
-    <string name="thread_unverified_banner">Not verified — meet in person and scan their code to be sure it\'s them.</string>
+    <string name="thread_unverified_banner">Not verified — meet in person and scan their code to be sure it's them.</string>
     <string name="thread_verify">Verify</string>
     <string name="thread_lock">Messages are end-to-end encrypted and auto-delete after %1$s</string>
     <string name="thread_composer_hint">Message %1$s…</string>
-    <string name="thread_will_send">Will send when they\'re nearby</string>
+    <string name="thread_will_send">Will send when they're nearby</string>
     <string name="thread_not_sent">Not sent</string>
     <string name="status_pending">Waiting to send</string>
     <string name="status_delivered">Delivered</string>

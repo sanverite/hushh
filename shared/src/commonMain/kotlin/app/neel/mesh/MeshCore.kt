@@ -72,6 +72,16 @@ class MeshCore(
     /** When we last asked the Peer on each Link for missed broadcasts, so its replies may be old. */
     private val syncAskedAt = mutableMapOf<String, Long>()
 
+    /** Until when Nearby shows "catching up"; see [MeshEvent.Connection]. */
+    private var catchingUpUntil = 0L
+    private var connection = MeshEvent.Connection(0, false)
+
+    /** Caught-up posts from authors we have no announce for yet, and when they came; see [MAX_AWAITING_ANNOUNCE]. */
+    private val awaitingAnnounce = mutableListOf<Pair<Long, Packet>>()
+
+    /** Links that just came up or whose Peer was just bound, and when to ask them for missed broadcasts, ahead of the next round. */
+    private val firstSyncAt = mutableMapOf<String, Long>()
+
     /** When we answered each Link's recent sync requests, to limit how often it can ask. */
     private val syncAnsweredAt = mutableMapOf<String, MutableList<Long>>()
     private var nextSyncAt = 0L
@@ -109,11 +119,20 @@ class MeshCore(
         dropStalledLinks()
         relayTokens.entries.removeAll { (_, bucket) -> tokens(bucket) >= RELAY_BURST }
         held.removeAll { (sentAt, _) -> now - sentAt > HOLD_FOR }
+        awaitingAnnounce.removeAll { (at, _) -> now - at > AWAIT_ANNOUNCE_FOR }
         fragments.expire(now)
         sendDueRelays()
         if (now >= nextSyncAt) {
-            askForMissedBroadcasts()
+            askForMissedBroadcasts(sendingLinks(except = null))
             nextSyncAt = now + SYNC_EVERY
+            firstSyncAt.clear()
+        }
+        val firstDue = firstSyncAt.filterValues { now >= it }.keys
+        if (firstDue.isNotEmpty()) {
+            // A second Link to the same Peer isn't asked twice.
+            askForMissedBroadcasts(sendingLinks(except = null).filter { it in firstDue })
+            catchingUpUntil = maxOf(catchingUpUntil, now + CATCHING_UP_FOR)
+            firstSyncAt.keys.removeAll(firstDue)
         }
         if (now >= nextAnnounceAt) {
             announcePacket()?.let { for (link in sendingLinks(except = null)) enqueue(link, SendQueue.PRIORITY_CONTROL, listOf(it)) }
@@ -196,6 +215,7 @@ class MeshCore(
         links += linkId
         writeSizes[linkId] = writeSize
         queues.getOrPut(linkId) { SendQueue() }
+        firstSyncAt[linkId] = now + FIRST_SYNC_AFTER
         announcePacket()?.let { enqueue(linkId, SendQueue.PRIORITY_CONTROL, listOf(it)) }
         for ((_, packet) in held) write(listOf(linkId), packet, packet.encode() ?: continue)
         held.clear()
@@ -219,6 +239,7 @@ class MeshCore(
         writeSizes.remove(linkId)
         linkPeers.remove(linkId)
         syncAskedAt.remove(linkId)
+        firstSyncAt.remove(linkId)
         syncAnsweredAt.remove(linkId)
         updateReachable()
     }
@@ -318,6 +339,7 @@ class MeshCore(
         // A reply to our sync request may be hours old, but never from the future.
         val solicited = packet.isRsr && packet.ttl == 0 && syncAskedAt[linkId]?.let { now - it <= SYNC_REPLY_WITHIN } == true
         if (packet.timestamp > now + MAX_CLOCK_SKEW || (packet.timestamp < now - MAX_CLOCK_SKEW && !solicited)) return
+        if (solicited) catchingUpUntil = maxOf(catchingUpUntil, now + CATCHING_UP_AFTER_REPLY)
         // Every Relay lowers the TTL, so a packet still at full TTL came straight from the Peer on this Link.
         if (packet.ttl >= Packet.TTL && linkPeers[linkId].let { it != null && it != sender }) return
         val id = packet.id().toHex()
@@ -354,6 +376,10 @@ class MeshCore(
             val groupMessage = packet.type == Packet.TYPE_GROUP_MESSAGE && packet.isBroadcast()
             if ((verified && deliver) || groupMessage) {
                 events(MeshEvent.PacketReceived(packet))
+            } else if (deliver && packet.isRsr) {
+                // A caught-up post can come before its author's announce, live or caught up: held briefly.
+                awaitingAnnounce += now to packet
+                if (awaitingAnnounce.size > MAX_AWAITING_ANNOUNCE) awaitingAnnounce.removeAt(0)
             }
             // As bitchat, only the Peer on this Link may ask, since a reply can replay the whole store.
             if (packet.type == Packet.TYPE_REQUEST_SYNC && packet.ttl == 0 && (forMe || packet.isBroadcast()) &&
@@ -398,19 +424,21 @@ class MeshCore(
     }
 
     /**
-     * Every 15 s, sends each bound Link's Peer a filter of the broadcasts we hold (bitchat's
-     * `requestSync`, never relayed); it sends back the ones we lack.
+     * Every 15 s, and 1 s after a Link comes up or its Peer is first bound (as bitchat iOS), sends each
+     * of [links]' Peer a filter of the broadcasts we hold (bitchat's `requestSync`, never relayed); it
+     * sends back the ones we lack. A Link whose Peer hasn't announced yet is asked unaddressed, as
+     * bitchat's rounds are: after our app restarts, iOS keeps the connection, so the other phone sees
+     * no new Link and may not announce for 19 s.
      */
-    private fun askForMissedBroadcasts() {
+    private fun askForMissedBroadcasts(links: Collection<String>) {
         val from = ownId ?: return
-        if (linkPeers.isEmpty()) return
+        if (links.isEmpty()) return
         // Announces count as newest, so a full filter still lists them: they skip its cursor, and an
         // hours-old one left out would be sent back every round.
         val held = catchUp.fresh(now).map { it.id to if (it.packet.type == Packet.TYPE_ANNOUNCE) now else it.packet.timestamp }
         val request = SyncRequest.of(held).encode()
-        for (link in sendingLinks(except = null)) {
-            val peer = linkPeers[link] ?: continue
-            val packet = signed(Packet(Packet.TYPE_REQUEST_SYNC, from.toBytes(), now, request, ttl = 0, recipientId = peer.toBytes()))
+        for (link in links) {
+            val packet = signed(Packet(Packet.TYPE_REQUEST_SYNC, from.toBytes(), now, request, ttl = 0, recipientId = linkPeers[link]?.toBytes()))
             enqueue(link, SendQueue.PRIORITY_PRIVATE, listOf(packet?.encode() ?: continue))
             syncAskedAt[link] = now
         }
@@ -460,7 +488,11 @@ class MeshCore(
         val me = self() ?: return null
         val neighbours = linkPeers.values.distinct()
         val payload = Announcement(me.nickname, me.noisePublicKey, me.signingPublicKey, neighbours).encode() ?: return null
-        return signed(Packet(Packet.TYPE_ANNOUNCE, me.peerId.toBytes(), now, payload))?.encode()
+        val packet = signed(Packet(Packet.TYPE_ANNOUNCE, me.peerId.toBytes(), now, payload)) ?: return null
+        // As bitchat: kept for catch-up too, so a phone that asks before hearing it live can still
+        // check our posts.
+        catchUp.add(packet, now)
+        return packet.encode()
     }
 
     private fun signed(packet: Packet): Packet? {
@@ -497,8 +529,15 @@ class MeshCore(
             neighbours = announcement.neighbours.toSet() - peerId,
             spokeV2At = if (announcement.hasCapabilities) heard else previous?.spokeV2At,
         )
-        if (packet.ttl >= Packet.TTL) linkPeers[linkId] = peerId
+        if (packet.ttl >= Packet.TTL && linkPeers.put(linkId, peerId) != peerId && linkId !in syncAskedAt) firstSyncAt[linkId] = now + FIRST_SYNC_AFTER
         events(MeshEvent.PeerAnnounced(peerId, announcement.nickname, announcement.noisePublicKey, announcement.signingPublicKey))
+        val theirs = awaitingAnnounce.filter { (_, post) -> PeerId(post.senderId) == peerId }
+        awaitingAnnounce.removeAll(theirs)
+        for ((_, post) in theirs) {
+            if (!hasValidSignature(post, announcement.signingPublicKey)) continue
+            events(MeshEvent.PacketReceived(post))
+            catchUp.add(post, now)
+        }
         updateReachable()
         return true
     }
@@ -640,6 +679,12 @@ class MeshCore(
             if (previous[peerId] != nickname) events(MeshEvent.PeerReachable(Peer(peerId, nickname)))
         }
         if (previous.size != current.size) events(MeshEvent.PeerCount(current.size))
+        val phones = sendingLinks(except = null).size
+        val connected = MeshEvent.Connection(phones, phones > 0 && (firstSyncAt.isNotEmpty() || now < catchingUpUntil))
+        if (connected != connection) {
+            connection = connected
+            events(connected)
+        }
     }
 
     private class ScheduledRelay(val dueAt: Long, val fromLink: String, val packet: Packet)
@@ -721,6 +766,11 @@ class MeshCore(
         const val RELAY_REFILL_EVERY = 10_000L
 
         const val SYNC_EVERY = 15_000L
+        const val FIRST_SYNC_AFTER = 1_000L
+        const val AWAIT_ANNOUNCE_FOR = 30_000L
+        const val CATCHING_UP_FOR = 3_000L
+        const val CATCHING_UP_AFTER_REPLY = 1_000L
+        const val MAX_AWAITING_ANNOUNCE = 200
         const val SYNC_REPLY_WITHIN = 30_000L
         const val SYNC_ANSWER_WINDOW = 30_000L
         const val SYNC_ANSWERS_PER_WINDOW = 8
@@ -839,6 +889,12 @@ sealed interface MeshEvent {
 
     /** Bluetooth is on and allowed, or not. While off the Mesh has no Links and no Peers. */
     data class Radio(val on: Boolean) : MeshEvent
+
+    /**
+     * How many phones are connected directly, and whether we are still catching up from one that
+     * just connected: from the first ask until replies stop coming.
+     */
+    data class Connection(val phones: Int, val catchingUp: Boolean) : MeshEvent
 }
 
 data class Peer(val id: PeerId, val nickname: String)

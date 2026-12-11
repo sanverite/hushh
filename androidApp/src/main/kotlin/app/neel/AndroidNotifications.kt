@@ -1,5 +1,6 @@
 package app.neel
 
+import kotlinx.coroutines.flow.MutableStateFlow
 import android.Manifest
 import android.app.Notification
 import android.app.NotificationChannel
@@ -13,6 +14,7 @@ import android.os.Build
 /** The notification adapter for Android: one channel, one notification, replaced each time. */
 class AndroidNotifications(private val context: Context) : Notifications {
     private val manager = context.getSystemService(NotificationManager::class.java)
+    override val tapped = MutableStateFlow(false)
 
     init {
         manager.createNotificationChannel(
@@ -28,8 +30,9 @@ class AndroidNotifications(private val context: Context) : Notifications {
         }
         val open = PendingIntent.getActivity(
             context, 0,
-            Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
-            PendingIntent.FLAG_IMMUTABLE,
+            // Only that it came from here: which chat stays in memory, never in the OS's copy.
+            Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP).putExtra(FROM_NOTIFICATION, true),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
         val notification = Notification.Builder(context, CHANNEL)
             .setSmallIcon(android.R.drawable.stat_notify_chat)
@@ -46,6 +49,8 @@ class AndroidNotifications(private val context: Context) : Notifications {
     override fun clear() = manager.cancelAll()
 
     companion object {
+        /** Set on the intent a tap opens. */
+        const val FROM_NOTIFICATION = "from_notification"
         private const val CHANNEL = "messages"
         private const val ID = 1
 
