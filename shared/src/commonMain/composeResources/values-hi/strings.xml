@@ -47,7 +47,7 @@
     <string name="nearby_undiscoverable_reason">इस फ़ोन का ब्लूटूथ खुद को दिखा नहीं सकता, इसलिए दूसरे फ़ोन इससे कनेक्शन शुरू नहीं कर सकते। फिर भी यह उनके फ़ोन से जुड़ता है और मैसेज आगे पहुँचाता है।</string>
     <string name="people_section_nearby">अभी आस-पास · %1$d</string>
     <string name="people_status_nearby">अभी आस-पास</string>
-    <string name="people_section_favourites">पसंदीदा · %1$d</string>
+    <string name="people_section_away">दूर · %1$d</string>
     <string name="people_status_away">दूर</string>
     <string name="people_favourite">पसंदीदा में जोड़ें</string>
     <string name="people_unfavourite">पसंदीदा से हटाएँ</string>
