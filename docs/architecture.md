@@ -180,7 +180,7 @@ All Mesh state is held in memory only. It is lost when the app is killed and reb
 
 ### Identity and crypto
 
-The key shapes are fixed by bitchat's wire format (C-2, checked against bitchat iOS 6ef4a26, 2026-12-04): an Identity is an X25519 Noise static key pair plus an Ed25519 signing key pair, and both public keys travel in every announce.
+The key shapes are fixed by bitchat's wire format (C-2, checked against bitchat iOS 6ef4a26, 2026-12-04, and again at 5f88c6c, 2026-12-10): an Identity is an X25519 Noise static key pair plus an Ed25519 signing key pair, and both public keys travel in every announce.
 
 | Entity | Fields | Lifetime | Access pattern it serves |
 |---|---|---|---|
@@ -265,6 +265,12 @@ The Mesh never acknowledges or retries per hop: bitchat relays would not send th
 **Fragments** (NFR-6, NFR-1, NFR-4): a packet bigger than the smallest write size of the Links it goes on is split into bitchat fragments, the same set on each Link. This covers own sends, Relays, catch-up replies and held packets; fragments are never split again. Until the radio adapter reports a Link's write size it counts as 512 bytes. Only fragments of types hushh shows (Nearby posts, Noise packets, Group messages), broadcast or addressed to this phone, are reassembled; the rebuilt packet must be the type its fragments claimed, passes the same timestamp, signature and duplicate checks as any packet, and gets TTL 0 so it is never relayed whole. All other fragments are relayed one by one. Fragments are unsigned, so they are never delivered or stored for catch-up themselves; limits are under Failure modes.
 
 **Catch-up sync** (NFR-2, FR-14), as bitchat iOS's `GossipSyncManager`: every 15 s the Peer on each Link gets a signed sync request (TTL 0, never relayed) carrying a Golomb-Rice filter of the packet IDs we hold (400 bytes, 1% false positives, with a `since` cursor when they don't all fit). It sends back what the filter lacks, as TTL 0 replies flagged so they are not relayed. A phone answers only the signed Peer bound to that Link, at most 8 times per 30 s. A reply older than the ± 120 s clock window is accepted only from a Link we asked in the last 30 s, and never from the future.
+
+**Where hushh differs from current bitchat iOS** (checked at 5f88c6c, 2026-12-10, #88). Both are deliberate, and neither breaks either side's decoding or signature checks:
+
+- **Compression**: hushh compresses any payload of 100+ bytes whose bytes are under 90 % distinct, as bitchat 04995f6 and Android do. Since then iOS compresses fewer payloads under 512 bytes. iOS checks a signature against the bytes as received, but Android and older iOS re-encode with the old rule to check it, so the old rule is the one every Peer accepts.
+- **Wire padding**: hushh pads Noise packets to 256, 512, 1,024 or 2,048 bytes with 16 bytes of headroom. iOS now pads to the next multiple of 256 with no headroom, but signs with the old rule, which is hushh's. Padding is stripped on receipt either way; a hushh frame is sometimes one size larger.
+- iOS drops announces more than 15 minutes old, even in catch-up replies, so the announces hushh keeps with old posts (#84) help only hushh phones.
 
 ### Identity and crypto
 

@@ -6,7 +6,7 @@ import com.ionspin.kotlin.crypto.hash.Hash
 import kotlin.random.Random
 
 /*
- * bitchat's Private Groups wire formats (GroupProtocol.swift and GroupCrypto.swift, bitchat 6ef4a26),
+ * bitchat's Private Groups wire formats (GroupProtocol.swift and GroupCrypto.swift, bitchat 6ef4a26, unchanged at 5f88c6c),
  * written from its source (ADR-0008). Fields hushh doesn't use (Crew Mode, Nostr routing, the v3
  * signature) are skipped on the way in and never sent.
  */

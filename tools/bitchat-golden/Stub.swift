@@ -1,7 +1,8 @@
 import Foundation
 // Stands in for bitchat's BitLogger, which the copied encoder files reference.
 enum SecureLogger { enum Category { case security, session }
-  static func debug(_ s: @autoclosure () -> String, category: Category = .session) {} }
+  static func debug(_ s: @autoclosure () -> String, category: Category = .session) {}
+  static func warning(_ s: @autoclosure () -> String, category: Category = .session) {} }
 // The parts of bitchat's app types that BLEOutboundFragmentPlanner reads.
 struct PeerID { let id: String
   init(groupID: Data) { id = groupID.hexEncodedString() } }
@@ -22,3 +23,5 @@ protocol Transport: AnyObject {
 }
 enum NoisePayloadType: UInt8 { case verifyChallenge = 0x10, verifyResponse = 0x11
   static func decoded(rawValue: UInt8) -> NoisePayloadType? { Self(rawValue: rawValue) } }
+// The media marker check PrivateMessagePacket makes; hushh sends no media markers.
+enum EncryptedRemoteMedia { static func parseMarker(from content: String) -> String? { nil } }

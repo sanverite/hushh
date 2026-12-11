@@ -15,7 +15,7 @@ class FragmentTest {
     private val fixedSignature = ByteArray(64) { 0x55 }
     private val varied = ByteArray(300) { (it * 37 % 256).toByte() }
 
-    /** Bytes from tools/bitchat-golden/generate.sh (BLEOutboundFragmentPlanner at bitchat 04995f6). */
+    /** Bytes from tools/bitchat-golden/generate.sh (BLEOutboundFragmentPlanner at bitchat 5f88c6c, unless noted). */
     @Test
     fun fragmentsMatchBitchat() = withSodium {
         val packet = Packet(Packet.TYPE_MESSAGE, peerId, timestamp + 5, varied, signature = fixedSignature)
@@ -31,6 +31,11 @@ class FragmentTest {
         assertReassemblesTo(packet, fragments)
     }
 
+    /**
+     * These match bitchat 04995f6 and Android, which compress any payload of 100+ bytes with under 90 %
+     * distinct bytes. bitchat iOS since 5f88c6c compresses fewer small payloads, so it sends these
+     * fragments uncompressed; we keep the old rule, which peers that re-encode to verify signatures need.
+     */
     @Test
     fun routedFragmentsMatchBitchat() = withSodium {
         val packet = Packet(
@@ -46,6 +51,20 @@ class FragmentTest {
             ),
             fragments.map { it.encode()!!.toHex() },
         )
+        assertReassemblesTo(packet, fragments)
+    }
+
+    @Test
+    fun routedFragmentsFromCurrentBitchatIosReassemble() = withSodium {
+        val packet = Packet(
+            0x11, peerId, timestamp + 6, varied, ttl = 6, version = 2, recipientId = hex("0102030405060708"),
+            signature = fixedSignature, route = listOf(hex("0909090909090909")),
+        )
+        val fragments = listOf(
+                "0220060000019aa4b6450609000000d5a0289810032eb4170102030405060708010909090909090909010203040506070800000003110211060000019aa4b645060b0000012ca0289810032eb417010203040506070801090909090909090900254a6f94b9de03284d7297bce1062b50759abfe4092e53789dc2e70c31567ba0c5ea0f34597ea3c8ed12375c81a6cbf0153a5f84a9cef3183d6287acd1f61b40658aafd4f91e43688db2d7fc21466b90b5daff24496e93b8dd02274c7196bbe0052a4f7499bee3082d52779cc1e60b30557a9fc4e90e33587da2c7ec11365b80a5caef14395e83a8cdf2173c6186abd0f51a3f6489aed3f81d42678cb1d6",
+                "0220060000019aa4b6450609000000d5a0289810032eb417010203040506070801090909090909090901020304050607080001000311fb20456a8fb4d9fe23486d92b7dc01264b7095badf04294e7398bde2072c51769bc0e50a2f54799ec3e80d32577ca1c6eb10355a7fa4c9ee13385d82a7ccf1163b6085aacff4193e6388add2f71c41668bb0d5fa1f44698eb3d8fd22476c91b6db00254a6f94b9de03284d7297bce1062b50759abfe4092e53789dc2e70c31567ba0c5ea0f34597ea3c8ed12375555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555",
+                "0220060000019aa4b645060900000012a0289810032eb4170102030405060708010909090909090909010203040506070800020003115555555555",
+        ).map { Packet.decode(hex(it))!! }
         assertReassemblesTo(packet, fragments)
     }
 
