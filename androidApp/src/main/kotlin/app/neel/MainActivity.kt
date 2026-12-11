@@ -1,5 +1,6 @@
 package app.neel
 
+import android.content.Intent
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
@@ -19,6 +20,8 @@ import kotlinx.coroutines.android.asCoroutineDispatcher
 private val coreThread by lazy { Handler(HandlerThread("core").apply { start() }.looper).asCoroutineDispatcher("core") }
 
 class MainActivity : ComponentActivity() {
+    private lateinit var notifications: AndroidNotifications
+
     @OptIn(ExperimentalComposeUiApi::class)
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
@@ -34,7 +37,8 @@ class MainActivity : ComponentActivity() {
         val permissions = AndroidPermissions(this)
         val storage = Storage(AndroidKeystore(filesDir), "${filesDir.path}/store")
         val context = applicationContext
-        val notifications = AndroidNotifications(context)
+        notifications = AndroidNotifications(context)
+        tappedNotification(intent)
         setContent {
             // Every text field asks the keyboard not to learn what is typed (Compose has no option for it).
             InterceptPlatformTextInput({ request, next ->
@@ -49,5 +53,18 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+    }
+
+    // A tap on the notification while the app is already open.
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        tappedNotification(intent)
+    }
+
+    private fun tappedNotification(intent: Intent?) {
+        if (intent?.getBooleanExtra(AndroidNotifications.FROM_NOTIFICATION, false) != true) return
+        notifications.tapped.value = true
+        // Not again if the activity is recreated, as on rotation.
+        intent.removeExtra(AndroidNotifications.FROM_NOTIFICATION)
     }
 }

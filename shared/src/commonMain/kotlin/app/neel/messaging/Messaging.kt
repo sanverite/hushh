@@ -135,6 +135,7 @@ class Messaging(
             }
             is MeshEvent.PeerCount -> _state.update { it.copy(peerCount = event.count) }
             is MeshEvent.Radio -> _state.update { it.copy(radioOn = event.on) }
+            is MeshEvent.Connection -> _state.update { it.copy(connectedPhones = event.phones, catchingUp = event.catchingUp) }
             is MeshEvent.PacketReceived -> when (event.packet.type) {
                 Packet.TYPE_NOISE_ENCRYPTED -> identity.decrypt(event.packet)?.let { receiveDirect(it.from, it.plaintext) }
                 Packet.TYPE_GROUP_MESSAGE -> receiveGroup(event.packet)
@@ -570,14 +571,22 @@ class Messaging(
     private fun receive(packet: Packet) {
         if (packet.type != Packet.TYPE_MESSAGE) return
         val sender = PeerId(packet.senderId)
-        val nickname = nicknames[sender] ?: return
         val text = packet.payload.decodeUtf8OrNull() ?: return
+        // Our own post, caught up after a restart: shown as ours, under the Nickname we have now.
+        val me = identity.me
+        if (me != null && PeerId.of(me.identity.noisePublicKey) == sender) {
+            return add(NearbyPost(sender, null, me.nickname, text, packet.timestamp, now, isMine = true))
+        }
+        val nickname = nicknames[sender] ?: return
         add(NearbyPost(sender, identity.fingerprintOf(sender), nickname, text, packet.timestamp, now, isMine = false))
     }
 
-    /** Nearby is held in memory only and capped, so a busy crowd can't grow it without bound (FR-3). */
+    /**
+     * Nearby is held in memory only and capped, so a busy crowd can't grow it without bound (FR-3).
+     * In the order posts were written, so one caught up late still lands where it belongs.
+     */
     private fun add(post: NearbyPost) {
-        _state.update { it.copy(nearby = (it.nearby + post).takeLast(MAX_NEARBY)) }
+        _state.update { it.copy(nearby = (it.nearby + post).sortedBy { p -> p.timestamp }.takeLast(MAX_NEARBY)) }
     }
 
     /** Keeps [new] settings, stored and shown. */
@@ -641,6 +650,9 @@ data class MessagingState(
     val peerCount: Int = 0,
     /** Bluetooth on and allowed. */
     val radioOn: Boolean = true,
+    /** Phones connected directly, and whether Nearby is still catching up from one that just connected. */
+    val connectedPhones: Int = 0,
+    val catchingUp: Boolean = false,
     /** Other phones can find this one. When not, it still connects out to them. */
     val discoverable: Boolean = true,
     /** Show "Keep Neel open in crowds" (iPhone only). */

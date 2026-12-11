@@ -41,6 +41,19 @@ class NearbyTest {
     }
 
     @Test
+    fun aCaughtUpOlderPostIsShownAboveNewerOnes() = withSodium {
+        // 0 posts with nobody around; a minute later 1 posts to 2; then 0 meets 2.
+        val mesh = TestMesh(3, listOf(1 to 2))
+        mesh.phones[0].post("early")
+        mesh.settle(60_000)
+        mesh.phones[1].post("later")
+        mesh.settle()
+        mesh.connect(0, 2)
+        mesh.settle(30_000)
+        assertEquals(listOf("early", "later"), texts(mesh.phones[2]))
+    }
+
+    @Test
     fun nearbyIsEmptyAfterTheAppIsKilledAndReopened() = withSodium {
         val mesh = TestMesh(listOf(TestPhone("asha", store = store("asha")), TestPhone("bilal")), listOf(0 to 1))
         mesh.phones[1].post("Water at the east gate")
@@ -99,5 +112,19 @@ class NearbyTest {
         mesh.phones[0].messaging.nearbyNoticeSeen()
         assertEquals(true, mesh.phones[0].state.nearbyNoticeSeen)
         assertEquals(true, mesh.restart(0).state.nearbyNoticeSeen)
+    }
+
+    @Test
+    fun afterARestartOurOwnPostsComeBackFromCatchUpAsOurs() = withSodium {
+        // Nearby is kept in memory only: after a restart our posts come back only from a neighbour's
+        // catch-up reply, sent by our own Peer ID.
+        val mesh = TestMesh(2, listOf(0 to 1))
+        mesh.phones[0].post("mine")
+        mesh.settle(2_000)
+        mesh.phones[1].post("theirs")
+        mesh.settle(2_000)
+        val again = mesh.restart(0)
+        mesh.settle(30_000)
+        assertEquals(listOf("mine" to true, "theirs" to false), again.state.nearby.map { it.text to it.isMine })
     }
 }

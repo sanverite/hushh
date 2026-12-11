@@ -5,7 +5,7 @@
 set -e
 cd "$(dirname "$0")"
 rm -rf exports
-for pair in "Android 360:android" "iPhone 390:iphone"; do
+for pair in "iPhone 390 — iOS native:iphone-native" "Android 360 — native:android-native"; do
   page=${pair%%:*}; dir=exports/${pair##*:}
   mkdir -p "$dir/dark" "$dir/light"
   figcraft-cli export --page "$page" --out "$dir" neel.figcraft >/dev/null

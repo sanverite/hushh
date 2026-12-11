@@ -39,7 +39,8 @@ class RelayService : Service() {
             this, 0, Intent(this, RelayService::class.java).setAction(ACTION_STOP), PendingIntent.FLAG_IMMUTABLE,
         )
         val notification = Notification.Builder(this, CHANNEL)
-            .setSmallIcon(android.R.drawable.stat_sys_data_bluetooth)
+            .setSmallIcon(R.drawable.ic_stat_neel)
+            .setColor(0xFF0B7A6B.toInt())
             .setContentTitle(strings.getString(R.string.relay_notification))
             .setContentIntent(open)
             .setOngoing(true)

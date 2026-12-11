@@ -1,5 +1,4 @@
 <resources>
-    <string name="app_logo_letter">n</string>
     <string name="app_name">Neel</string>
     <string name="first_welcome">आस-पास के लोगों से चैट करें — इंटरनेट की ज़रूरत नहीं।</string>
     <string name="first_nickname">आपका निकनेम</string>
@@ -22,19 +21,28 @@
     <string name="tab_settings">सेटिंग्स</string>
     <string name="nearby_searching_title">आस-पास लोगों को ढूँढ रहे हैं…</string>
     <string name="nearby_searching_body">मैसेज एक फ़ोन से दूसरे फ़ोन तक जाते हैं। जितने ज़्यादा लोग Neel खोलेंगे, मैसेज उतनी दूर पहुँचेंगे।</string>
+    <string name="nearby_not_saved">आस-पास के पोस्ट आपके फ़ोन पर सेव नहीं होते। आस-पास लोग आने पर ये फिर दिखेंगे।</string>
+    <string name="nearby_status_searching">आस-पास फ़ोन ढूँढ रहे हैं…</string>
+    <string name="nearby_status_catching_up">जुड़ गए · छूटी पोस्ट ला रहे हैं…</string>
+    <string name="nearby_quiet_title">अभी कोई पोस्ट नहीं</string>
+    <string name="nearby_quiet_body">आप जुड़े हुए हैं। आस-पास के लोगों की पोस्ट यहाँ दिखेंगी।</string>
     <string name="people_empty_title">अभी आस-पास कोई नहीं</string>
     <string name="people_empty_body">जिनका फ़ोन रेंज में होता है, वे यहाँ दिखते हैं। किसी को स्टार करें ताकि उनके जाने के बाद भी वे यहाँ रहें।</string>
     <string name="nearby_count">%1$d आस-पास</string>
+    <string name="nearby_looking">खोज रहे हैं…</string>
     <string name="nearby_composer_hint">आस-पास सबको मैसेज करें…</string>
     <string name="nearby_send">भेजें</string>
     <string name="nearby_bytes_left">%1$d बाकी</string>
     <string name="nearby_notice">आस-पास सार्वजनिक है। आस-पास का कोई भी इसे पढ़ सकता है, और आपके पोस्ट आपसे जोड़े जा सकते हैं।</string>
     <string name="nearby_notice_got_it">समझ गया</string>
-    <string name="notification_new_message">नया मैसेज</string>
+    <string name="notification_direct">💬 नया प्राइवेट मैसेज</string>
+    <string name="notification_group">👥 ग्रुप में नया मैसेज</string>
+    <string name="notification_invite">📩 ग्रुप में जुड़ने का न्योता</string>
     <!-- The in-app banner (#101): who or which Group, never the text. -->
     <string name="banner_direct">%1$s का नया मैसेज</string>
     <string name="banner_group">%1$s में नया मैसेज</string>
     <string name="banner_invite">%1$s में जुड़ने का न्योता</string>
+    <string name="banner_now">अभी</string>
     <string name="nearby_message_privately">प्राइवेट मैसेज करें</string>
     <string name="nearby_block">ब्लॉक करें</string>
     <string name="thread_more">और</string>
@@ -43,6 +51,7 @@
     <string name="nearby_keep_open">भीड़ में Neel खुला रखें — iPhone बैकग्राउंड में कम मैसेज आगे पहुँचाते हैं।</string>
     <string name="nearby_keep_open_dismiss">समझ गया</string>
     <string name="nearby_undiscoverable">दूसरे आपका फ़ोन नहीं ढूँढ सकते, लेकिन आप अब भी उन तक पहुँच सकते हैं।</string>
+    <string name="bluetooth_off">ब्लूटूथ बंद है या इसकी अनुमति नहीं है, इसलिए Neel किसी तक नहीं पहुँच सकता। इसे सेटिंग्स में चालू करें।</string>
     <string name="nearby_undiscoverable_why">क्यों?</string>
     <string name="nearby_undiscoverable_reason">इस फ़ोन का ब्लूटूथ खुद को दिखा नहीं सकता, इसलिए दूसरे फ़ोन इससे कनेक्शन शुरू नहीं कर सकते। फिर भी यह उनके फ़ोन से जुड़ता है और मैसेज आगे पहुँचाता है।</string>
     <string name="people_section_nearby">अभी आस-पास · %1$d</string>
@@ -89,10 +98,11 @@
     <string name="group_name_label">ग्रुप का नाम</string>
     <string name="group_pick">2 या ज़्यादा लोग चुनें</string>
     <string name="group_pick_count">64 में से %1$d</string>
-    <string name="group_create">ग्रुप बनाएँ</string>
+    <string name="group_need_more">ग्रुप के लिए कम से कम 2 और लोग चाहिए। जब तक लोग में और लोग न आएँ, प्राइवेट मैसेज करें।</string>
+    <string name="group_pick_one_more">ग्रुप बनाने के लिए 1 और व्यक्ति चुनें।</string>
+    <string name="group_create">बनाएँ</string>
     <string name="thread_outbox_full">बहुत सारे मैसेज भेजे नहीं गए हैं</string>
     <string name="settings_nickname">निकनेम</string>
-    <string name="settings_nickname_body">दूसरों को दिखता है</string>
     <string name="settings_section_you">आप</string>
     <string name="settings_section_app">ऐप</string>
     <string name="settings_save">सेव करें</string>
@@ -107,12 +117,13 @@
     <string name="settings_nickname_hint">आपके मैसेज के साथ दिखता है। यह अनोखा नहीं है, कोई भी यही नाम चुन सकता है।</string>
     <string name="settings_panic_wipe">पैनिक वाइप</string>
     <string name="settings_panic_wipe_body">सारे मैसेज, आपकी पहचान, पसंदीदा और सेटिंग्स मिटा देता है। वापस नहीं हो सकता।</string>
-    <string name="settings_panic_wipe_tip">टिप: कहीं से भी पैनिक वाइप के लिए लोगो को 2 सेकंड दबाकर रखें।</string>
+    <string name="settings_panic_wipe_tip">टिप: मुख्य स्क्रीन से पैनिक वाइप के लिए लोगो को 2 सेकंड दबाकर रखें।</string>
     <string name="panic_confirm_title">सब कुछ मिटाएँ?</string>
     <string name="panic_confirm_body">सारे मैसेज, आपकी पहचान, पसंदीदा और सेटिंग्स इस फ़ोन से मिट जाएँगे। यह वापस नहीं हो सकता।</string>
     <string name="panic_confirm_erase">सब कुछ मिटाएँ</string>
     <string name="panic_confirm_cancel">रद्द करें</string>
-    <string name="panic_hold_hint">सब कुछ मिटाने के लिए दबाकर रखें। रद्द करने के लिए छोड़ दें।</string>
+    <string name="panic_hold_title">मिटाने के लिए दबाकर रखें</string>
+    <string name="panic_hold_body">इस फ़ोन का सब कुछ · रद्द करने के लिए छोड़ दें</string>
     <string name="panic_erasing_title">मिटा रहे हैं…</string>
     <string name="panic_erasing_body">मैसेज, पहचान, पसंदीदा और सेटिंग्स मिटाई जा रही हैं।</string>
     <string name="settings_verify">किसी को सत्यापित करें</string>

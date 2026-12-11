@@ -1,34 +1,17 @@
 package app.neel
 
-import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Check
-import androidx.compose.material.icons.outlined.Edit
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -41,9 +24,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalFocusManager
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
+import neel.shared.generated.resources.ic_battery
+import neel.shared.generated.resources.ic_bell
+import neel.shared.generated.resources.ic_bluetooth
+import neel.shared.generated.resources.ic_check
 import neel.shared.generated.resources.Res
 import neel.shared.generated.resources.app_name
 import neel.shared.generated.resources.first_allow
@@ -92,6 +77,7 @@ interface Permissions {
 fun FirstLaunchScreen(
     nickname: String,
     grants: Map<Permission, Grant>,
+    holding: Boolean,
     logo: @Composable () -> Unit,
     onNicknameChange: (String) -> Unit,
     onAllow: (Permission) -> Unit,
@@ -103,90 +89,65 @@ fun FirstLaunchScreen(
     fun save() {
         newNickname(text, nickname)?.let(onNicknameChange) ?: run { text = nickname }
     }
-    Surface(Modifier.fillMaxSize()) { Column(Modifier.statusBarsPadding().navigationBarsPadding().padding(horizontal = 20.dp)) {
+    Surface(Modifier.fillMaxSize()) { Column(Modifier.statusBarsPadding().navigationBarsPadding()) {
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
-            Row(Modifier.padding(top = 16.dp, bottom = 20.dp), verticalAlignment = Alignment.CenterVertically) {
-                logo()
-                Spacer(Modifier.width(10.dp))
-                Text(stringResource(Res.string.app_name), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+            Column(Modifier.padding(horizontal = 20.dp)) {
+                Row(Modifier.padding(top = 16.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    logo()
+                    if (holding) HoldMessage(Modifier.padding(start = 6.dp))
+                }
+                Text(stringResource(Res.string.app_name), style = MaterialTheme.typography.headlineLarge)
+                Spacer(Modifier.size(4.dp))
+                Text(stringResource(Res.string.first_welcome), style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
-            Text(stringResource(Res.string.first_welcome), style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold)
-            Spacer(Modifier.size(20.dp))
-            OutlinedTextField(
-                value = text,
-                onValueChange = { if (fitsNickname(it)) text = it },
-                label = { Text(stringResource(Res.string.first_nickname)) },
-                trailingIcon = { Icon(Icons.Outlined.Edit, contentDescription = null, tint = MaterialTheme.colorScheme.primary) },
-                singleLine = true,
-                keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, imeAction = ImeAction.Done),
-                keyboardActions = KeyboardActions(onDone = { focus.clearFocus() }),
-                modifier = Modifier.fillMaxWidth().onFocusChanged { if (!it.isFocused) save() },
+            SectionHeader(stringResource(Res.string.first_nickname))
+            TextRow(
+                text,
+                { if (fitsNickname(it)) text = it },
+                stringResource(Res.string.first_nickname),
+                onDone = { focus.clearFocus() },
+                modifier = Modifier.padding(horizontal = 16.dp).onFocusChanged { if (!it.isFocused) save() },
             )
-            Text(
-                stringResource(Res.string.first_allow_title).uppercase(),
-                Modifier.padding(top = 24.dp, bottom = 10.dp),
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                for ((permission, grant) in grants) PermissionRow(permission, grant, { onAllow(permission) }, onFix)
+            SectionHeader(stringResource(Res.string.first_allow_title))
+            val entries = grants.entries.toList()
+            entries.forEachIndexed { i, (permission, grant) ->
+                PermissionRow(permission, grant, i == 0, i == entries.lastIndex, { onAllow(permission) }, onFix)
             }
             Spacer(Modifier.size(20.dp))
         }
-        val denied = Grant.Denied in grants.values
-        Box(Modifier.padding(bottom = 16.dp)) {
-            if (denied) SecondaryButton(stringResource(Res.string.first_start), { save(); onStart() })
-            else PrimaryButton(stringResource(Res.string.first_start), { save(); onStart() })
+        Box(Modifier.padding(16.dp)) {
+            // Still startable with something denied, but greyed so the Fix rows stand out.
+            PrimaryButton(stringResource(Res.string.first_start), { save(); onStart() }, muted = Grant.Denied in grants.values)
         }
     } }
 }
 
 @Composable
-private fun PermissionRow(permission: Permission, grant: Grant, onAllow: () -> Unit, onFix: () -> Unit) {
+private fun PermissionRow(permission: Permission, grant: Grant, first: Boolean, last: Boolean, onAllow: () -> Unit, onFix: () -> Unit) {
     val (title, why, denied) = when (permission) {
         Permission.Bluetooth -> Triple(Res.string.perm_bluetooth, Res.string.perm_bluetooth_why, Res.string.perm_bluetooth_denied)
         Permission.Notifications -> Triple(Res.string.perm_notifications, Res.string.perm_notifications_why, Res.string.perm_notifications_denied)
         Permission.Background -> Triple(Res.string.perm_background, Res.string.perm_background_why, Res.string.perm_background_denied)
     }
+    val icon = when (permission) {
+        Permission.Bluetooth -> Res.drawable.ic_bluetooth
+        Permission.Notifications -> Res.drawable.ic_bell
+        Permission.Background -> Res.drawable.ic_battery
+    }
     val isDenied = grant == Grant.Denied
-    Surface(
-        Modifier.fillMaxWidth().then(if (isDenied) Modifier.clickable(onClick = onFix) else Modifier),
-        shape = RoundedCornerShape(14.dp),
-        color = if (isDenied) Danger.copy(alpha = 0.08f) else MaterialTheme.colorScheme.surfaceContainer,
-        border = if (isDenied) BorderStroke(1.dp, Danger) else null,
+    ListRow(
+        stringResource(title),
+        subtitle = stringResource(if (isDenied) denied else why),
+        subtitleColor = if (isDenied) Danger else Color.Unspecified,
+        first = first,
+        last = last,
+        onClick = if (isDenied) onFix else null,
+        lead = { LeadIcon(icon, if (isDenied) Danger else if (isIos) Color(0xFF0A84FF) else null) },
     ) {
-        Row(Modifier.heightIn(min = 72.dp).padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Text(stringResource(title), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-                Text(
-                    stringResource(if (isDenied) denied else why),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = if (isDenied) Danger else MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-            Spacer(Modifier.width(12.dp))
-            when (grant) {
-                Grant.Allowed -> {
-                    val label = stringResource(Res.string.first_allowed)
-                    Surface(Modifier.size(36.dp), shape = CircleShape, color = MaterialTheme.colorScheme.secondaryContainer) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(Icons.Outlined.Check, contentDescription = label, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
-                        }
-                    }
-                }
-                Grant.Pending -> SmallButton(stringResource(Res.string.first_allow), onAllow, MaterialTheme.colorScheme.primary, MaterialTheme.colorScheme.onPrimary)
-                Grant.Denied -> SmallButton(stringResource(Res.string.first_fix), onFix, Danger.copy(alpha = 0.16f), Danger)
-            }
+        when (grant) {
+            Grant.Allowed -> NeelIcon(Res.drawable.ic_check, MaterialTheme.colorScheme.primary, contentDescription = stringResource(Res.string.first_allowed))
+            Grant.Pending -> PillButton(stringResource(Res.string.first_allow), onAllow)
+            Grant.Denied -> RowAction(stringResource(Res.string.first_fix), Danger, onFix)
         }
     }
-}
-
-@Composable
-private fun SmallButton(text: String, onClick: () -> Unit, background: Color, content: Color) {
-    Button(
-        onClick,
-        Modifier.heightIn(min = 48.dp),
-        shape = RoundedCornerShape(12.dp),
-        colors = ButtonDefaults.buttonColors(containerColor = background, contentColor = content),
-    ) { Text(text, fontWeight = FontWeight.SemiBold) }
 }

@@ -45,7 +45,7 @@ Conversations, the outbox and notifications.
 | Outbox caps: 100 unsent per recipient, 1,000 in all; refuse when full | Drop the oldest silently | The sender always knows what was not sent | FR-4, NFR-2 | 2026-12-05 |
 | Store ≤ 20 Direct Messages in a burst, 1/s sustained, per sender | Rely on Noise's 100 msg/s limit | Bounds storage growth from one abusive sender; honest senders' outboxes resend | NFR-8, NFR-6 | 2026-12-05 |
 | Favourites are local only; bitchat's `[FAVORITED]` markers are consumed, never sent | Send markers, as bitchat | Favouriting someone tells them nothing | FR-6, NFR-1 | 2026-12-05 |
-| One generic "New message" notification for Direct Messages and Groups only | Per-conversation notifications | FR-11 forbids sender and text; a count per sender would leak who | FR-11 | 2026-12-05 |
+| One notification for Direct Messages and Groups only, saying only the kind: "💬 New private message", "👥 New Group message" or "📩 New Group invite" | Per-conversation notifications; one generic "New message" (until 2026-12-11) | FR-11 forbids sender and text; a count per sender would leak who; the kind tells the user what to open, and the lock screen learns only that one arrived | FR-11 | 2026-12-11 |
 
 ## Storage and Panic Wipe
 

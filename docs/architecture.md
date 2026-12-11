@@ -334,9 +334,11 @@ The Mesh never acknowledges or retries per hop: bitchat relays would not send th
 
 **Catch-up sync** (NFR-2, FR-14), as bitchat iOS's `GossipSyncManager`:
 
-- **Asking:** every 15 s the Peer on each Link gets a signed sync request (TTL 0, never relayed). It carries a Golomb-Rice filter of the packet IDs we hold: 400 bytes, 1% false positives, with a `since` cursor when they don't all fit.
+- **Asking:** every 15 s, and 1 s after a Link comes up, the Peer on each Link gets a signed sync request (TTL 0, never relayed). It carries a Golomb-Rice filter of the packet IDs we hold: 400 bytes, 1% false positives, with a `since` cursor when they don't all fit. A Link whose Peer hasn't announced yet is asked unaddressed, as bitchat's rounds are: after the app restarts, iOS keeps the Bluetooth connection, so the other phone sees no new Link and may not announce for up to 19 s (#110).
 - **Answering:** the Peer sends back what the filter lacks, as TTL 0 replies flagged so they are not relayed. A phone answers only the signed Peer bound to that Link, at most 8 times per 30 s.
 - **Accepting old replies:** a reply older than the ± 120 s clock window is accepted only from a Link we asked in the last 30 s, and never from the future.
+- **Own announce:** each announce this phone sends is kept in its catch-up store too, as bitchat does, so a phone that asks before hearing it live can still check its posts.
+- **Posts before their author's announce:** a caught-up Nearby post whose author is still unknown is held for up to 30 s (at most 200) and shown once their announce arrives, live or caught up.
 
 **Where Neel differs from current bitchat iOS** (checked at 5f88c6c, 2026-12-10, #88). These are deliberate, and neither breaks either side's decoding or signature checks:
 
@@ -385,7 +387,7 @@ Messaging calls the Mesh (**send broadcast**, **send to Peer**) and Identity (en
 
 - **Favourites** (FR-6) are local only. Neel never sends bitchat's `[FAVORITED]` / `[UNFAVORITED]` text markers, because they tell the other person, and it consumes incoming ones without showing them.
 - **Block** (FR-8): Direct Messages and invites from a blocked fingerprint are dropped before storing, with no delivered receipt; their Nearby posts are hidden when shown. The Mesh still relays them.
-- **Notifications** (FR-11): one notification, "New message" (or its Hindi text), for Direct Messages, Group messages and Group invites, never Nearby. It names no sender, shows no text and no count, and is cleared when the app opens, on auto-delete and on Panic Wipe. With the app open, a banner shows instead, unless that chat is on screen: it names the sender or the Group ("New message from Asha", "Invite to Gate 3 crew"), never the text, and opens the chat when tapped (#101). People's tab and rows carry an unread dot, with no count (#100).
+- **Notifications** (FR-11): one notification for Direct Messages, Group messages and Group invites, never Nearby. It says only the kind: "💬 New private message", "👥 New Group message" or "📩 New Group invite" (or the Hindi text), and the latest replaces the one before. Tapping it opens that chat: the app remembers which one in memory only, since the OS keeps notification contents outside the sealed store; if the app was closed meanwhile, it opens as usual. It names no sender, shows no text and no count, and is cleared when the app opens, on auto-delete and on Panic Wipe. With the app open, a banner shows instead, unless that chat is on screen: it names the sender or the Group ("New message from Asha", "Invite to Gate 3 crew"), never the text, and opens the chat when tapped (#101). People's tab and rows carry an unread dot, with no count (#100).
 
 ## Failure modes
 
@@ -452,7 +454,7 @@ Two adapters vary across this seam, so it is a real one. The Mesh core is one mo
 |---|---|---|
 | Platform keystore | Load the data key (returns the key, **unavailable** or **absent**); create it; delete every app secret, including leftover iOS Keychain items | iOS Keychain (`AfterFirstUnlockThisDeviceOnly`, no iCloud); Android Keystore (AES-256-GCM key wrapping the data key, no user authentication, excluded from backup) |
 | File system | Read, write-then-rename and delete one file; list and delete everything | kotlinx-io on both platforms (one implementation, not a seam) |
-| Notifications | Show "New message"; clear all | `UNUserNotificationCenter` (iOS); `NotificationManager` with one channel (Android) |
+| Notifications | Show one text (the kind of message); clear all | `UNUserNotificationCenter` (iOS); `NotificationManager` with one channel (Android) |
 | Camera QR scanning | Start scanning → one decoded string; stop | AVFoundation metadata output (iOS); CameraX with ML Kit's bundled barcode model, which works offline (Android) |
 | Background execution | Relaying on or off | Android foreground service of type `connectedDevice`, turned off from Settings (FR-13); iOS `bluetooth-central` and `bluetooth-peripheral` background modes with state restoration |
 
