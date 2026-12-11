@@ -19,7 +19,7 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE" />
 
-    <!-- Nothing hushh stores may leave the phone in a backup (ADR-0006). -->
+    <!-- Nothing Neel stores may leave the phone in a backup (ADR-0006). -->
     <application
         android:allowBackup="false"
         android:fullBackupContent="false"

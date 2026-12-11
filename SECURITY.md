@@ -1,6 +1,6 @@
 # Security policy
 
-People may rely on hushh in situations where a security bug could put them at risk, so we take reports seriously.
+People may rely on Neel in situations where a security bug could put them at risk, so we take reports seriously.
 
 ## Reporting a vulnerability
 
@@ -32,4 +32,4 @@ We'll reply in the advisory thread, work with you on a fix, and credit you in th
 
 ## Supported versions
 
-hushh is pre-release and has no supported versions yet. Reports against the `main` branch are welcome.
+Neel is pre-release and has no supported versions yet. Reports against the `main` branch are welcome.

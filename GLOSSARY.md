@@ -1,4 +1,4 @@
-# hushh
+# Neel
 
 An open-source chat app for phones that works with no internet, passing end-to-end encrypted messages between nearby phones over a Bluetooth mesh. Built first for internet shutdowns, protests and crowds.
 

@@ -264,8 +264,8 @@
 					"@executable_path/Frameworks",
 				);
 				OTHER_LDFLAGS = "$(inherited) -framework Shared";
-				PRODUCT_BUNDLE_IDENTIFIER = app.hushh;
-				PRODUCT_NAME = hushh;
+				PRODUCT_BUNDLE_IDENTIFIER = in.swsn.neel;
+				PRODUCT_NAME = Neel;
 				SDKROOT = iphoneos;
 				SWIFT_VERSION = 5.0;
 				TARGETED_DEVICE_FAMILY = 1;
@@ -287,8 +287,8 @@
 					"@executable_path/Frameworks",
 				);
 				OTHER_LDFLAGS = "$(inherited) -framework Shared";
-				PRODUCT_BUNDLE_IDENTIFIER = app.hushh;
-				PRODUCT_NAME = hushh;
+				PRODUCT_BUNDLE_IDENTIFIER = in.swsn.neel;
+				PRODUCT_NAME = Neel;
 				SDKROOT = iphoneos;
 				SWIFT_VERSION = 5.0;
 				TARGETED_DEVICE_FAMILY = 1;

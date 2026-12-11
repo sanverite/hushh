@@ -12,18 +12,18 @@ targets:
     info:
       path: iosApp/Info.plist
       properties:
-        CFBundleDisplayName: hushh
+        CFBundleDisplayName: Neel
         CFBundleShortVersionString: "0.1.0"
         CADisableMinimumFrameDurationOnPhone: true
         UILaunchScreen: {}
-        NSBluetoothAlwaysUsageDescription: hushh passes messages phone to phone over Bluetooth, with no internet.
+        NSBluetoothAlwaysUsageDescription: Neel passes messages phone to phone over Bluetooth, with no internet.
         UIBackgroundModes: [bluetooth-central, bluetooth-peripheral]
         UIApplicationSceneManifest:
           UIApplicationSupportsMultipleScenes: false
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: app.hushh
-        PRODUCT_NAME: hushh
+        PRODUCT_BUNDLE_IDENTIFIER: in.swsn.neel
+        PRODUCT_NAME: Neel
         INFOPLIST_FILE: iosApp/Info.plist
         GENERATE_INFOPLIST_FILE: NO
         TARGETED_DEVICE_FAMILY: "1"

@@ -13,7 +13,7 @@ The Identity's private keys, every Group key and every stored message are encryp
 
 - **One data key in the keystore, usable after first unlock, this device only**: one key to erase makes Panic Wipe fast whatever the data size (NFR-7). Usable while locked, so relaying and receiving work with the screen off (FR-13). Never in a backup (NFR-1). The keystore port tells "unavailable" (not yet unlocked) apart from "absent", so a locked phone never generates a new Identity (FR-1).
 - **Keys inside the hardware keystore, never exported**: rejected; the curves bitchat's wire format fixes (C-2) are not supported on Android 8 (NFR-6) or in the Secure Enclave, and Noise needs raw keys in libsodium.
-- **Usable only while unlocked, or behind biometrics**: rejected; hushh could not decrypt or answer handshakes in a pocket (FR-13, FR-4).
+- **Usable only while unlocked, or behind biometrics**: rejected; Neel could not decrypt or answer handshakes in a pocket (FR-13, FR-4).
 - **Keys and data unencrypted in the app sandbox, wipe by deleting files**: rejected; deleted files linger in flash, so NFR-1's "0 recoverable" cannot be met, and deleting many files is slower than deleting one key (NFR-7).
 
 Because iOS keeps Keychain items across uninstalls, every launch with no app data first deletes leftover Keychain items (FR-10).
