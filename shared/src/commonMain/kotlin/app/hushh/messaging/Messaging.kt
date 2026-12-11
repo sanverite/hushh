@@ -27,13 +27,14 @@ import kotlin.uuid.Uuid
 /**
  * The Messaging module (#35): what the screens show, built from the Mesh core's and Identity's
  * events, and what they send. Runs on the core thread with them; time comes only through [tick].
- * [newMessage] is called once for each new Direct or Group message, never for Nearby, for the
- * notification (FR-11); [messagesExpired] when received messages were auto-deleted, to clear it.
+ * [newMessage] is called once for each new Direct or Group message and each new Group invite, never
+ * for Nearby, with the chat it is in, for the notification and the in-app banner (FR-11);
+ * [messagesExpired] when received messages were auto-deleted, to clear it.
  */
 class Messaging(
     private val mesh: MeshCore,
     private val identity: IdentityCore,
-    private val newMessage: () -> Unit = {},
+    private val newMessage: (Chat) -> Unit = {},
     private val messagesExpired: () -> Unit = {},
 ) {
     private val _state = MutableStateFlow(MessagingState())
@@ -70,6 +71,12 @@ class Messaging(
      * session ready, until a newer state replaces them or the member sends at that epoch. Stored.
      */
     private val deliveries = mutableListOf<GroupDelivery>()
+
+    /**
+     * Invites declined since launch, by group ID in hex. The creator's outbox sends one again until the
+     * member sends at its epoch, which a decliner never does, so it would otherwise notify each time.
+     */
+    private val declined = mutableSetOf<String>()
 
     /** Blocked people, by fingerprint (FR-8). */
     private val blocks = mutableSetOf<Fingerprint>()
@@ -145,7 +152,14 @@ class Messaging(
                 pending(event.fingerprint).forEach { attempt(event.fingerprint, it) }
                 deliver(event.fingerprint)
             }
-            is IdentityEvent.GroupInvitePending, is IdentityEvent.GroupStateChanged -> refreshGroups()
+            // An invite already waiting, sent again by the creator's outbox, notifies once.
+            is IdentityEvent.GroupInvitePending -> {
+                val id = event.groupId.toHex()
+                val waiting = _state.value.invites.any { it.groupId.toHex() == id }
+                refreshGroups()
+                if (!waiting && id !in declined) newMessage(Chat.Invite(id))
+            }
+            is IdentityEvent.GroupStateChanged -> refreshGroups()
             else -> {}
         }
     }
@@ -187,6 +201,7 @@ class Messaging(
 
     /** Declines an invite: nothing is sent. */
     fun declineGroup(groupId: ByteArray) {
+        declined += groupId.toHex()
         identity.declineGroup(groupId)
         refreshGroups()
     }
@@ -243,7 +258,7 @@ class Messaging(
         if (groupChats[id]?.messages?.any { it.id == opened.messageId } == true) return
         // Received time, as for Direct Messages, so auto-delete doesn't depend on the sender's clock.
         val message = GroupMessage(opened.messageId, opened.from.hex, opened.nickname, opened.text, now)
-        if (saveGroupChat(id, unread = true) { it + message }) newMessage()
+        if (saveGroupChat(id, unread = true) { it + message }) newMessage(Chat.Group(id))
     }
 
     /** Outbox entries for a Group's current state to every other member: an invite to the [invited], a key update to the rest. */
@@ -372,7 +387,7 @@ class Messaging(
                 val marker = text.startsWith("[FAVORITED]") || text.startsWith("[UNFAVORITED]")
                 if (!known && !marker) {
                     if (!save(from) { it + DirectMessage(id, outgoing = false, text, now, Status.Delivered) }) return
-                    newMessage()
+                    newMessage(Chat.Direct(from))
                 }
                 sendPayload(from, DirectPayload.receipt(DirectPayload.DELIVERED, id))
             }
@@ -641,6 +656,16 @@ data class MessagingState(
 
     /** Nicknames two reachable people share: each gets a short tag from its fingerprint (FR-3). */
     val sharedNicknames: Set<String> = peers.groupBy { it.nickname }.filterValues { it.size > 1 }.keys
+
+    /**
+     * People in People with a received Direct Message not yet shown: its read receipt is sent when it
+     * is. Someone without a row (away, not a Favourite) isn't counted, so the dot can always be cleared.
+     */
+    val unreadDirect: Set<Fingerprint> = people.map { it.fingerprint }
+        .filter { person -> conversations[person]?.messages?.any { !it.outgoing && it.status != Status.Read } == true }.toSet()
+
+    /** People's tab dot: an unread Direct or Group message, or an invite waiting. */
+    val anyUnread: Boolean = unreadDirect.isNotEmpty() || invites.isNotEmpty() || groupChats.values.any { it.unread }
 }
 
 data class NearbyPost(
@@ -666,6 +691,15 @@ data class Person(
     val verified: Boolean,
 ) {
     val tag get() = tagOf(fingerprint.hex)
+}
+
+/** Where a new message arrived: a Direct Message thread, a Group, or an invite to one; Groups by group ID in hex. */
+sealed interface Chat {
+    data class Direct(val with: Fingerprint) : Chat
+
+    data class Group(val id: String) : Chat
+
+    data class Invite(val id: String) : Chat
 }
 
 /** A Direct Message conversation, stored as one sealed record. */

@@ -31,6 +31,10 @@
     <string name="nearby_notice">आस-पास सार्वजनिक है। आस-पास का कोई भी इसे पढ़ सकता है, और आपके पोस्ट आपसे जोड़े जा सकते हैं।</string>
     <string name="nearby_notice_got_it">समझ गया</string>
     <string name="notification_new_message">नया मैसेज</string>
+    <!-- The in-app banner (#101): who or which Group, never the text. -->
+    <string name="banner_direct">%1$s का नया मैसेज</string>
+    <string name="banner_group">%1$s में नया मैसेज</string>
+    <string name="banner_invite">%1$s में जुड़ने का न्योता</string>
     <string name="nearby_message_privately">प्राइवेट मैसेज करें</string>
     <string name="nearby_block">ब्लॉक करें</string>
     <string name="thread_more">और</string>

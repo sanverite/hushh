@@ -307,7 +307,7 @@ Messaging calls the Mesh (**send broadcast**, **send to Peer**) and Identity (en
 
 - **Favourites** (FR-6) are local only. hushh never sends bitchat's `[FAVORITED]` / `[UNFAVORITED]` text markers, because they tell the other person, and it consumes incoming ones without showing them.
 - **Block** (FR-8): Direct Messages and invites from a blocked fingerprint are dropped before storing, with no delivered receipt; their Nearby posts are hidden when shown. The Mesh still relays them.
-- **Notifications** (FR-11): one notification, "New message" (or its Hindi text), for Direct Messages and Group messages, never Nearby. It names no sender, shows no text and no count, and is cleared when the app opens, on auto-delete and on Panic Wipe.
+- **Notifications** (FR-11): one notification, "New message" (or its Hindi text), for Direct Messages, Group messages and Group invites, never Nearby. It names no sender, shows no text and no count, and is cleared when the app opens, on auto-delete and on Panic Wipe. With the app open, a banner shows instead, unless that chat is on screen: it names the sender or the Group ("New message from Asha", "Invite to Gate 3 crew"), never the text, and opens the chat when tapped (#101). People's tab and rows carry an unread dot, with no count (#100).
 
 ## Failure modes
 

@@ -10,6 +10,7 @@ import app.hushh.identity.randomNickname
 import app.hushh.identity.saveMe
 import app.hushh.mesh.MeshCore
 import app.hushh.mesh.RadioCommand
+import app.hushh.messaging.Chat
 import app.hushh.messaging.Messaging
 import app.hushh.store.Opened
 import app.hushh.store.SealedStore
@@ -83,9 +84,9 @@ class Core(private val dispatcher: CoroutineDispatcher, private val clock: () ->
     /** The last scan on the Verify screen, until it is left. */
     val verifyResult: StateFlow<VerifyResult?> = _verifyResult.asStateFlow()
 
-    /** Called on the core thread for each new Direct or Group message, for the notification. */
+    /** Called on the core thread for each new Direct or Group message or Group invite, with its chat, for the notification and banner. */
     @Volatile
-    var newMessage: () -> Unit = {}
+    var newMessage: (Chat) -> Unit = {}
 
     /** Called on the core thread when received messages were auto-deleted: the notification goes too. */
     @Volatile
@@ -108,7 +109,7 @@ class Core(private val dispatcher: CoroutineDispatcher, private val clock: () ->
             },
             pinnedSigningKey = identity::pinnedSigningKey,
         )
-        messaging = Messaging(mesh, identity, newMessage = { newMessage() }, messagesExpired = { messagesExpired() })
+        messaging = Messaging(mesh, identity, newMessage = { newMessage(it) }, messagesExpired = { messagesExpired() })
         built = messaging
     }
 

@@ -25,6 +25,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import app.hushh.identity.Fingerprint
 import app.hushh.messaging.Person
 import hushh.shared.generated.resources.Res
 import hushh.shared.generated.resources.group_new
@@ -43,11 +44,12 @@ import org.jetbrains.compose.resources.stringResource
 /** A row in People's Groups section: a Group, or an invite waiting for Join. */
 class GroupRow(val id: String, val name: String, val detail: String, val dot: Boolean, val invite: Boolean)
 
-/** People: Groups and invites, everyone reachable now, then Favourites who are away, greyed. */
+/** People: Groups and invites, everyone reachable now, then Favourites who are away, greyed. A dot marks [unread] Direct Messages. */
 @Composable
 fun PeopleScreen(
     groups: List<GroupRow>,
     people: List<Person>,
+    unread: Set<Fingerprint>,
     onOpenGroup: (GroupRow) -> Unit,
     onNewGroup: () -> Unit,
     onOpen: (Person) -> Unit,
@@ -65,11 +67,11 @@ fun PeopleScreen(
         item { NewGroupItem(onNewGroup) }
         if (reachable.isNotEmpty()) {
             item { Section(Res.string.people_section_nearby, reachable.size) }
-            items(reachable, key = { it.fingerprint.hex }) { Person(it, it.nickname in shared, onOpen, onFavourite) }
+            items(reachable, key = { it.fingerprint.hex }) { Person(it, it.nickname in shared, it.fingerprint in unread, onOpen, onFavourite) }
         }
         if (away.isNotEmpty()) {
             item { Section(Res.string.people_section_favourites, away.size) }
-            items(away, key = { it.fingerprint.hex }) { Person(it, false, onOpen, onFavourite) }
+            items(away, key = { it.fingerprint.hex }) { Person(it, false, it.fingerprint in unread, onOpen, onFavourite) }
         }
     }
 }
@@ -87,9 +89,12 @@ private fun GroupItem(row: GroupRow, onOpen: (GroupRow) -> Unit) {
                 color = if (row.invite) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
-        if (row.dot) Box(Modifier.size(10.dp).background(MaterialTheme.colorScheme.primary, CircleShape))
+        if (row.dot) UnreadDot()
     }
 }
+
+@Composable
+private fun UnreadDot() = Box(Modifier.size(10.dp).background(MaterialTheme.colorScheme.primary, CircleShape))
 
 @Composable
 private fun NewGroupItem(onNewGroup: () -> Unit) {
@@ -118,12 +123,15 @@ private fun Section(title: StringResource, count: Int) {
 }
 
 @Composable
-private fun Person(person: Person, showTag: Boolean, onOpen: (Person) -> Unit, onFavourite: (Person, Boolean) -> Unit) {
+private fun Person(person: Person, showTag: Boolean, unread: Boolean, onOpen: (Person) -> Unit, onFavourite: (Person, Boolean) -> Unit) {
     PersonRow(
         person,
         stringResource(if (person.reachable) Res.string.people_status_nearby else Res.string.people_status_away),
         Modifier.clickable { onOpen(person) },
         showTag = showTag,
         dot = true,
-    ) { FavouriteStar(person.favourite) { onFavourite(person, it) } }
+    ) {
+        if (unread) UnreadDot()
+        FavouriteStar(person.favourite) { onFavourite(person, it) }
+    }
 }
