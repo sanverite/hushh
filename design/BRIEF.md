@@ -1,6 +1,6 @@
 # Design brief: "Neel" — offline mesh chat app (iOS + Android)
 
-The UI is shared between iOS and Android (Compose Multiplatform, ADR-0003), so this is **one design** with a short list of platform differences. Terms follow `GLOSSARY.md`.
+The UI code is shared between iOS and Android (Compose Multiplatform, ADR-0003), but each platform looks native: iOS parts on iPhone, Material on Android (#112). Neel's own parts (bubbles, cards, composer, banners) are the same on both. See "Platform differences". Terms follow `GLOSSARY.md`.
 
 ## What the app is
 An offline chat app for phones. Phones running it connect to nearby phones over Bluetooth and relay messages for each other. No internet, SIM, account or phone number is needed. Private chats are end-to-end encrypted. It is built first for internet shutdowns, protests and big crowds in India.
@@ -30,11 +30,12 @@ The app is called "Neel" (it was "hushh" until #107). Use it in the logo spot, a
 - **Panic Wipe**: erases everything on the phone instantly.
 
 ## Frames to produce
-Draw every screen at **Android 360×800** and **iPhone 390×844**, in **dark and light**.
+Draw every screen at **Android 360×800** and **iPhone 390×844**, in **dark and light**. The pages in `design/neel.figcraft` are "Android 360 — native" and "iPhone 390 — iOS native".
 
 ### Global layout
 - **Top bar:** the app logo on the left, with the screen title next to it.
   - The logo is also the **Panic Wipe** trigger. Pressing and holding it for 2 seconds fills a ring around it, and letting go early cancels.
+  - While holding, the title row says "Keep holding to erase", the screen dims, a red edge glows and the phone ticks each second. A hold that is cut off always cancels.
   - Design 3 states: idle, about 50% filled, and wiping.
 - **Bottom navigation:** 3 tabs, Nearby | People | Settings.
 
@@ -47,9 +48,9 @@ Draw every screen at **Android 360×800** and **iPhone 390×844**, in **dark and
 
 ### 2. Nearby (home)
 - A chat feed of everyone's public messages, each with the sender's Nickname and time, and a message composer at the bottom.
-- A header pill showing how many people are reachable (e.g. "12 people nearby").
+- A header pill showing how many people are reachable (e.g. "12 nearby"), or "Looking…" when no one is.
 - States:
-  - **Empty / searching:** a gentle animation and the text "Looking for people nearby…"
+  - **Empty / searching:** a gentle animation, the text "Looking for people nearby…", and the note "Nearby posts aren't saved on your phone. They show again when people are nearby."
   - **Active feed:** include two people both named "Rahul", shown with tags.
   - **One-time notice** (bottom sheet): "Nearby is public. Anyone around can read it, and your posts can be linked to you." with a "Got it" button.
   - **Long-press on a message:** a menu with "Message privately", "Add to Favourites" and "Block".
@@ -66,14 +67,14 @@ Draw every screen at **Android 360×800** and **iPhone 390×844**, in **dark and
 - States: empty ("No one nearby yet") and populated (mix verified and unverified, reachable and away).
 
 ### 4. Direct Message thread
-- A header with the Nickname, the Verified badge or an "Unverified" label, and a Favourite star.
+- A header with the Nickname and the Verified badge; when unverified, its second line starts "Not verified · ".
 - **Banner when unverified:** "Not verified — meet in person and scan their code to be sure it's them" with a "Verify" button.
 - Small lock text at the top of the thread: "Messages are end-to-end encrypted and auto-delete after 24 h".
 - **Message status:** pending (clock icon, "Will send when they're nearby"), delivered ✓ and read ✓✓.
 - States: a normal conversation; the other person is away, with a pending message; and an empty new chat.
 
 ### 4b. Groups
-- **New Group:** from People, pick 2 or more people (any in People, verified or not), then name the Group. Show the count, e.g. "3 of 64".
+- **New Group:** from People, pick 2 or more people (any in People, verified or not), then name the Group. Show the count, e.g. "3 of 64". Create stays grey until 2 are picked; with fewer than 2 people in People, a banner says a Group needs at least 2 other people and suggests a private message instead.
 - **Invite prompt:** opening an invite shows the Group's name and member count, and a card "Asha added you to <Group>" with "Join" and "Decline". Nothing from the Group shows until you join; declining sends nothing.
 - **Group thread:** like a Direct Message thread. Each message shows the sender's Nickname (with a tag if needed). Your own messages show only your own sent state (✓): bitchat Groups have no receipts.
 - **Banner when any member is unverified:** "Not everyone here is verified" with a "See who" button.
@@ -87,7 +88,7 @@ Draw every screen at **Android 360×800** and **iPhone 390×844**, in **dark and
 - **Keep relaying in background** toggle. Android only, on by default.
 - **Verify a person:** opens screen 6.
 - **Panic Wipe:** red and visually separated at the bottom, with a one-line explanation: "Erases all messages, your identity, favourites and settings. Cannot be undone."
-- **Small print:** "Tip: hold the logo for 2 seconds to Panic Wipe from anywhere."
+- **Small print:** "Tip: hold the logo for 2 seconds to Panic Wipe from the main screens."
 
 ### 6. Verify (QR)
 - Two tabs: "My code" (a large QR code, your Nickname and a short code like "3F9A 12C0") and "Scan" (a camera viewfinder).
@@ -99,13 +100,13 @@ Draw every screen at **Android 360×800** and **iPhone 390×844**, in **dark and
 - After the wipe, the app looks exactly like a fresh first launch (reuse screen 1).
 
 ### 8. System surfaces
-- **Direct Message notification:** it shows only "Neel — New message", with no sender and no text.
+- **Notification:** for Direct Messages, Group messages and invites, it says only the kind ("💬 New private message", "👥 New Group message", "📩 New Group invite"), with no sender and no text. With the app open, an in-app banner shows instead: the Neel tile, "Neel · now", and the sender or Group, never the text.
 - **Android ongoing notification:** "Neel is relaying messages nearby", with a "Stop" action.
 
-## Platform differences (keep minimal)
-- **Android:** Material 3 feel, a system back gesture, and a foreground-service notification.
-- **iOS:** iOS safe areas and home indicator, a swipe-back gesture, no background-relay toggle, and the "keep open" hint.
-- Everything else is identical on both platforms.
+## Platform differences
+- **Android:** Material 3: navigation bar, back arrow, segmented buttons, switch, dialogs and menus with leading icons; a system back gesture and a foreground-service notification.
+- **iOS:** native look: slim tab bar, large titles, "‹ Back" chevron and swipe back, grouped inset lists with chevrons, iOS switch and segmented control, action sheet for the Panic Wipe confirm; safe areas and home indicator, no background-relay toggle, and the "keep open" hint.
+- Shared on both: the brand colours, logo, bubbles, cards, composer, banners and empty states.
 
 ## Components to define
 - Message bubble: own and others, plus status icons
