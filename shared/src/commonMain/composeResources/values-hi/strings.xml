@@ -22,6 +22,10 @@
     <string name="tab_settings">सेटिंग्स</string>
     <string name="nearby_searching_title">आस-पास लोगों को ढूँढ रहे हैं…</string>
     <string name="nearby_searching_body">मैसेज एक फ़ोन से दूसरे फ़ोन तक जाते हैं। जितने ज़्यादा लोग Neel खोलेंगे, मैसेज उतनी दूर पहुँचेंगे।</string>
+    <string name="nearby_status_searching">आस-पास फ़ोन ढूँढ रहे हैं…</string>
+    <string name="nearby_status_catching_up">जुड़ गए · छूटी पोस्ट ला रहे हैं…</string>
+    <string name="nearby_quiet_title">अभी कोई पोस्ट नहीं</string>
+    <string name="nearby_quiet_body">आप जुड़े हुए हैं। आस-पास के लोगों की पोस्ट यहाँ दिखेंगी।</string>
     <string name="people_empty_title">अभी आस-पास कोई नहीं</string>
     <string name="people_empty_body">जिनका फ़ोन रेंज में होता है, वे यहाँ दिखते हैं। किसी को स्टार करें ताकि उनके जाने के बाद भी वे यहाँ रहें।</string>
     <string name="nearby_count">%1$d आस-पास</string>
@@ -30,7 +34,9 @@
     <string name="nearby_bytes_left">%1$d बाकी</string>
     <string name="nearby_notice">आस-पास सार्वजनिक है। आस-पास का कोई भी इसे पढ़ सकता है, और आपके पोस्ट आपसे जोड़े जा सकते हैं।</string>
     <string name="nearby_notice_got_it">समझ गया</string>
-    <string name="notification_new_message">नया मैसेज</string>
+    <string name="notification_direct">💬 नया प्राइवेट मैसेज</string>
+    <string name="notification_group">👥 ग्रुप में नया मैसेज</string>
+    <string name="notification_invite">📩 ग्रुप में जुड़ने का न्योता</string>
     <!-- The in-app banner (#101): who or which Group, never the text. -->
     <string name="banner_direct">%1$s का नया मैसेज</string>
     <string name="banner_group">%1$s में नया मैसेज</string>
@@ -43,6 +49,7 @@
     <string name="nearby_keep_open">भीड़ में Neel खुला रखें — iPhone बैकग्राउंड में कम मैसेज आगे पहुँचाते हैं।</string>
     <string name="nearby_keep_open_dismiss">समझ गया</string>
     <string name="nearby_undiscoverable">दूसरे आपका फ़ोन नहीं ढूँढ सकते, लेकिन आप अब भी उन तक पहुँच सकते हैं।</string>
+    <string name="bluetooth_off">ब्लूटूथ बंद है या इसकी अनुमति नहीं है, इसलिए Neel किसी तक नहीं पहुँच सकता। इसे सेटिंग्स में चालू करें।</string>
     <string name="nearby_undiscoverable_why">क्यों?</string>
     <string name="nearby_undiscoverable_reason">इस फ़ोन का ब्लूटूथ खुद को दिखा नहीं सकता, इसलिए दूसरे फ़ोन इससे कनेक्शन शुरू नहीं कर सकते। फिर भी यह उनके फ़ोन से जुड़ता है और मैसेज आगे पहुँचाता है।</string>
     <string name="people_section_nearby">अभी आस-पास · %1$d</string>

@@ -22,6 +22,88 @@ class MeshCatchUpTest {
     }
 
     @Test
+    fun aNewlyConnectedPeerIsAskedForMissedPostsAfter1sNotAtTheNextRound() = withSodium {
+        val phone = PhoneOnLinks(links = listOf("a"))
+        phone.writes()
+        phone.announce(asha, link = "a")
+        fun asked() = phone.writes().count { it.linkId == "a" && Packet.decode(it.bytes)!!.type == Packet.TYPE_REQUEST_SYNC }
+        phone.tick(phone.now + 500)
+        assertEquals(0, asked(), "not before 1 s, as bitchat")
+        phone.tick(phone.now + 500)
+        assertEquals(1, asked())
+        // Its next announce on the same Link doesn't ask again.
+        phone.announce(asha, link = "a")
+        phone.tick(phone.now + 1_000)
+        assertEquals(0, asked())
+    }
+
+    @Test
+    fun aLinkWhosePeerHasNotAnnouncedIsStillAskedAfter1s() = withSodium {
+        // After our app restarts, iOS keeps the connection: the other phone sees no new Link and
+        // doesn't announce for up to 19 s. We ask anyway, unaddressed, as bitchat's rounds do.
+        val phone = PhoneOnLinks(links = listOf("a"))
+        phone.writes()
+        phone.tick(phone.now + 1_000)
+        val asks = phone.writes().map { Packet.decode(it.bytes)!! }.filter { it.type == Packet.TYPE_REQUEST_SYNC }
+        assertEquals(1, asks.size)
+        assertTrue(asks.single().isBroadcast())
+        // Its answer is accepted, however old: we asked that Link.
+        phone.receive(Packet(Packet.TYPE_ANNOUNCE, asha.peerId.toBytes(), phone.now - 3_600_000, Announcement("peer", asha.noisePublicKey, asha.signingPublicKey, emptyList(), hasCapabilities = true).encode()!!, ttl = 0, isRsr = true).signedBy(asha), link = "a")
+        phone.receive(Packet(Packet.TYPE_MESSAGE, asha.peerId.toBytes(), phone.now - 3_600_000, "old".encodeToByteArray(), ttl = 0, isRsr = true).signedBy(asha), link = "a")
+        assertEquals(listOf("old"), phone.events.filterIsInstance<MeshEvent.PacketReceived>().map { it.packet.payload.decodeToString() })
+    }
+
+    @Test
+    fun aReplyCarriesOurOwnAnnounceSoOurPostsCanBeChecked() = withSodium {
+        // As bitchat: without it, a phone that asked before hearing our announce drops our posts.
+        val phone = PhoneOnLinks(links = listOf("a"))
+        phone.announce(asha, link = "a")
+        phone.core.sendBroadcast(Packet.TYPE_MESSAGE, "mine".encodeToByteArray())
+        phone.tick(phone.now + 1_000)
+        val replies = phone.syncReplies(have = emptyList(), ownAnnounce = true)
+        assertTrue(replies.any { it.type == Packet.TYPE_ANNOUNCE && PeerId(it.senderId) == phone.peerId })
+        assertTrue(replies.any { it.type == Packet.TYPE_MESSAGE && PeerId(it.senderId) == phone.peerId })
+    }
+
+    @Test
+    fun aCaughtUpPostWhoseAuthorIsUnknownShowsOnceTheirAnnounceArrives() = withSodium {
+        val phone = PhoneOnLinks(links = listOf("a"))
+        phone.tick(phone.now + 1_000)
+        fun delivered() = phone.events.filterIsInstance<MeshEvent.PacketReceived>().map { it.packet.payload.decodeToString() }
+        fun reply(text: String) = Packet(Packet.TYPE_MESSAGE, asha.peerId.toBytes(), phone.now - 600_000, text.encodeToByteArray(), ttl = 0, isRsr = true).signedBy(asha)
+        phone.receive(reply("before their announce"), link = "a")
+        assertEquals(emptyList(), delivered())
+        phone.tick(phone.now + 3_000)
+        phone.announce(asha, link = "a")
+        assertEquals(listOf("before their announce"), delivered())
+
+        // Held 30 s at most.
+        val stranger = Identity.generate()
+        phone.receive(Packet(Packet.TYPE_MESSAGE, stranger.peerId.toBytes(), phone.now - 600_000, "too late".encodeToByteArray(), ttl = 0, isRsr = true).signedBy(stranger), link = "a")
+        phone.tick(phone.now + 31_000)
+        phone.announce(stranger, link = "a", ttl = 6)
+        assertEquals(listOf("before their announce"), delivered())
+    }
+
+    @Test
+    fun nearbyShowsCatchingUpFromTheFirstAskUntilRepliesStop() = withSodium {
+        val phone = PhoneOnLinks(links = emptyList())
+        fun last() = phone.events.filterIsInstance<MeshEvent.Connection>().lastOrNull()
+        phone.core.linkConnected("a")
+        assertEquals(MeshEvent.Connection(1, catchingUp = true), last())
+        phone.tick(phone.now + 1_000)
+        // A reply keeps it going a second longer.
+        phone.tick(phone.now + 2_500)
+        phone.receive(Packet(Packet.TYPE_MESSAGE, asha.peerId.toBytes(), phone.now - 600_000, "old".encodeToByteArray(), ttl = 0, isRsr = true).signedBy(asha), link = "a")
+        phone.tick(phone.now + 900)
+        assertEquals(MeshEvent.Connection(1, catchingUp = true), last())
+        phone.tick(phone.now + 200)
+        assertEquals(MeshEvent.Connection(1, catchingUp = false), last())
+        phone.core.linkDisconnected("a")
+        assertEquals(MeshEvent.Connection(0, catchingUp = false), last())
+    }
+
+    @Test
     fun aLateJoinerGetsPostsFromAPeerWhoLeftLongAgoWithoutSeeingThemNearby() = withSodium {
         // 0 posts to 1 and leaves; minutes later 2 joins 1.
         val mesh = TestMesh(3, listOf(0 to 1))
@@ -123,7 +205,7 @@ class MeshCatchUpTest {
 
     @Test
     fun anHoursOldReplyIsAcceptedOnlyFromALinkWeAskedInTheLast30s() = withSodium {
-        val phone = PhoneOnLinks(links = listOf("a", "x"))
+        val phone = PhoneOnLinks(links = listOf("a"))
         phone.announce(asha, link = "a")
         fun oldReply(text: String, age: Long) =
             Packet(Packet.TYPE_MESSAGE, asha.peerId.toBytes(), phone.now - age, text.encodeToByteArray(), ttl = 0, isRsr = true).signedBy(asha)
@@ -137,10 +219,12 @@ class MeshCatchUpTest {
         assertTrue(phone.writes().any { it.linkId == "a" && Packet.decode(it.bytes)!!.type == Packet.TYPE_REQUEST_SYNC })
         phone.receive(oldReply("asked", age = 3_600_000), link = "a")
         phone.receive(oldReply("future", age = -121_000), link = "a")
-        phone.receive(oldReply("asked, other Link", age = 3_600_000), link = "x")
+        // A Link that just came up hasn't been asked yet.
+        phone.core.linkConnected("x")
+        phone.receive(oldReply("other Link, not yet asked", age = 3_600_000), link = "x")
         assertEquals(listOf("asked"), delivered())
         phone.tick(phone.now + 1_000)
-        assertEquals(emptyList(), phone.writes(), "a reply is never relayed")
+        assertTrue(phone.writes().none { Packet.decode(it.bytes)!!.type == Packet.TYPE_MESSAGE }, "a reply is never relayed")
     }
 
     @Test
@@ -206,7 +290,8 @@ class MeshCatchUpTest {
     }
 
     /** asha asks with a filter of the packets it [have]s; returns what we send back. */
-    private fun PhoneOnLinks.syncReplies(have: List<Packet>): List<Packet> {
+    /** The replies to asha's request with [have] as its filter; the phone's own announce is left out unless [ownAnnounce]. */
+    private fun PhoneOnLinks.syncReplies(have: List<Packet>, ownAnnounce: Boolean = false): List<Packet> {
         writes()
         val filter = SyncRequest.of(have.map { it.id() to it.timestamp }).encode()
         receive(Packet(Packet.TYPE_REQUEST_SYNC, asha.peerId.toBytes(), now, filter, ttl = 0, recipientId = peerId.toBytes()).signedBy(asha), link = "a")
@@ -215,6 +300,6 @@ class MeshCatchUpTest {
         return writes().filter { it.linkId == "a" }.mapNotNull {
             val packet = Packet.decode(it.bytes)!!
             if (packet.type != Packet.TYPE_FRAGMENT) packet else assembler.add(packet, now)?.let(Packet::decode)
-        }
+        }.filter { ownAnnounce || it.type != Packet.TYPE_ANNOUNCE || PeerId(it.senderId) != peerId }
     }
 }

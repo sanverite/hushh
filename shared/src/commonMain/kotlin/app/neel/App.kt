@@ -10,7 +10,19 @@ import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.foundation.gestures.waitForUpOrCancellation
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -61,6 +73,7 @@ import kotlinx.coroutines.CoroutineDispatcher
 import app.neel.identity.Group
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.MutableStateFlow
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -87,11 +100,14 @@ import neel.shared.generated.resources.banner_group
 import neel.shared.generated.resources.banner_invite
 import kotlin.time.Clock
 import neel.shared.generated.resources.Res
+import neel.shared.generated.resources.bluetooth_off
 import neel.shared.generated.resources.app_logo_letter
 import neel.shared.generated.resources.group_invited
 import neel.shared.generated.resources.group_members
 import neel.shared.generated.resources.nearby_count
-import neel.shared.generated.resources.notification_new_message
+import neel.shared.generated.resources.notification_direct
+import neel.shared.generated.resources.notification_group
+import neel.shared.generated.resources.notification_invite
 import neel.shared.generated.resources.panic_erasing_body
 import neel.shared.generated.resources.panic_erasing_title
 import neel.shared.generated.resources.panic_hold_hint
@@ -130,11 +146,14 @@ private val LightColors = lightColorScheme(
 class Storage(val keystore: Keystore, val dirPath: String)
 
 /**
- * The one notification (FR-11): "New message", with no sender, text or count, for Direct and Group
+ * The one notification (FR-11): the kind of message ("💬 New private message"), with no sender, text or count, for Direct and Group
  * messages, never Nearby. Showing it again replaces it. One adapter per platform.
  */
 interface Notifications {
     fun show(text: String)
+
+    /** Set by the adapter when the notification is tapped; the app opens the chat and sets it back. */
+    val tapped: MutableStateFlow<Boolean>
 
     fun clear()
 }
@@ -149,6 +168,12 @@ interface BackgroundRelay {
 
 /** The running Core, kept across activity recreation. Read and written on the main thread only. */
 private var processCore: Core? = null
+
+/**
+ * The chat the notification was last shown for, so a tap opens it. Held here, in memory only: the
+ * notification itself carries no ID, since the OS keeps its contents outside the sealed store.
+ */
+private var notifiedChat: Chat? = null
 
 /**
  * The app. [coreDispatcher] is the platform's core thread (#70): a serial dispatcher off the main
@@ -185,13 +210,21 @@ fun App(
         Appearance.Light -> false
         Appearance.Dark -> true
     }
-    Localized(state?.language ?: Language.System) { MaterialTheme(colorScheme = if (dark) DarkColors else LightColors) { Box(Modifier.fillMaxSize()) {
+    Localized(state?.language ?: Language.System) { MaterialTheme(colorScheme = if (dark) DarkColors else LightColors) {
+    // Draws the theme's background and gives every screen its text colour. A tap outside a text
+    // field closes the keyboard: iOS has no back button to do it.
+    val focus = LocalFocusManager.current
+    val onDrag = remember(focus) { closeKeyboardOnDrag { focus.clearFocus() } }
+    Surface(Modifier.fillMaxSize().closeKeyboardOnTap { focus.clearFocus() }.nestedScroll(onDrag)) { Box(Modifier.fillMaxSize()) {
         // The radio starts once first launch is done: on iOS, starting it is what asks for Bluetooth.
         LaunchedEffect(core, state?.started) { if (state?.started == true && startRadio != null) core?.startRadio(startRadio) }
         // Notifies only in the background, and opening the app clears it.
         val lifecycle by LocalLifecycleOwner.current.lifecycle.currentStateAsState()
         val foreground = lifecycle.isAtLeast(Lifecycle.State.RESUMED)
-        val newMessageText = stringResource(Res.string.notification_new_message)
+        // Says what kind of chat, never who or what (FR-11).
+        val directText = stringResource(Res.string.notification_direct)
+        val groupText = stringResource(Res.string.notification_group)
+        val inviteText = stringResource(Res.string.notification_invite)
         LaunchedEffect(foreground) { if (foreground) notifications?.clear() }
         // Background relaying runs once first launch is done, while Settings has it on. Tried again on
         // each return to the app, as after allowing Bluetooth in system settings, and on a language
@@ -227,9 +260,17 @@ fun App(
         // In the background a new message shows the notification; in the foreground the banner,
         // unless its chat is on screen. The banner goes after 4 s, or once its chat is opened.
         var banner by remember { mutableStateOf<Chat?>(null) }
-        LaunchedEffect(core, foreground, newMessageText) {
+        LaunchedEffect(core, foreground, directText, groupText, inviteText) {
             core?.newMessage = { chat ->
-                if (!foreground) notifications?.show(newMessageText) else scope.launch { if (!showing(chat)) banner = chat }
+                val text = when (chat) {
+                    is Chat.Direct -> directText
+                    is Chat.Group -> groupText
+                    is Chat.Invite -> inviteText
+                }
+                if (!foreground) {
+                    notifiedChat = chat
+                    notifications?.show(text)
+                } else scope.launch { if (!showing(chat)) banner = chat }
             }
             core?.messagesExpired = { notifications?.clear() }
         }
@@ -251,6 +292,7 @@ fun App(
             relay?.stop()
             wipeScope.launch(start = CoroutineStart.UNDISPATCHED) {
                 wiped.panicWipe(storage) {
+                    notifiedChat = null
                     core = null
                     erasing = true
                     tab = Tab.Nearby
@@ -268,6 +310,28 @@ fun App(
             }
             Unit
         }
+        // Opens [chat] over whatever is on screen: from the banner, or from the notification.
+        fun open(chat: Chat) {
+            verifying = false
+            picking = null
+            groupInfo = false
+            when (chat) {
+                is Chat.Direct -> {
+                    group = null
+                    thread = chat.with.hex
+                }
+                is Chat.Group -> group = chat.id
+                is Chat.Invite -> group = chat.id
+            }
+            banner = null
+        }
+        val tapped = notifications?.tapped?.collectAsState()?.value == true
+        LaunchedEffect(tapped, state != null) {
+            if (!tapped || state == null) return@LaunchedEffect
+            notifiedChat?.let(::open)
+            notifiedChat = null
+            notifications?.tapped?.value = false
+        }
         // Over every screen, below its top bar so the Panic logo and back buttons stay free. Names who
         // it is from or the Group, never the text.
         val shown = banner
@@ -280,27 +344,14 @@ fun App(
         if (shown != null && bannerText != null) {
             MessageBanner(
                 bannerText,
-                onOpen = {
-                    verifying = false
-                    picking = null
-                    groupInfo = false
-                    when (shown) {
-                        is Chat.Direct -> {
-                            group = null
-                            thread = shown.with.hex
-                        }
-                        is Chat.Group -> group = shown.id
-                        is Chat.Invite -> group = shown.id
-                    }
-                    banner = null
-                },
+                onOpen = { open(shown) },
                 onDismiss = { banner = null },
                 modifier = Modifier.zIndex(1f).align(Alignment.TopCenter).statusBarsPadding().padding(start = 12.dp, end = 12.dp, top = TOP_BAR_HEIGHT),
             )
         }
         if (erasing) {
             ErasingScreen()
-            return@MaterialTheme
+            return@Surface
         }
         // First launch, and again after Panic Wipe: until Start.
         val firstRun = core
@@ -327,7 +378,7 @@ fun App(
                 )
                 if (holding) HoldHint(Modifier.align(Alignment.TopCenter).statusBarsPadding())
             }
-            return@MaterialTheme
+            return@Surface
         }
         val running = core
         if (verifying && running != null && me != null) {
@@ -348,7 +399,7 @@ fun App(
                 )
                 if (holding) HoldHint(Modifier.align(Alignment.TopCenter).statusBarsPadding())
             }
-            return@MaterialTheme
+            return@Surface
         }
         if (running != null && me != null && state != null && (picking != null || group != null)) {
             val mine = Fingerprint.of(me.identity.noisePublicKey)
@@ -419,7 +470,7 @@ fun App(
                     else -> LaunchedEffect(Unit) { group = null }
                 }
             }
-            return@MaterialTheme
+            return@Surface
         }
         val open = thread?.let(::Fingerprint)
         val person = running?.answer(state, open) { open?.let { messaging.person(it) to messaging.outboxFull(it) } }
@@ -440,10 +491,18 @@ fun App(
                     onSend = { text -> running.post { messaging.sendDirect(open, text) } },
                 )
             }
-            return@MaterialTheme
+            return@Surface
         }
         Scaffold(
-            topBar = { TopBar(tab, state?.peerCount ?: 0, holding, { holding = it }, wipe) },
+            topBar = {
+                Column {
+                    TopBar(tab, state?.peerCount ?: 0, holding, { holding = it }, wipe)
+                    // Off, or not allowed: nothing can be sent or found until it's back.
+                    if (state?.radioOn == false) {
+                        Banner(BannerKind.Warning, stringResource(Res.string.bluetooth_off), Modifier.padding(start = 12.dp, end = 12.dp, bottom = 8.dp))
+                    }
+                }
+            },
             bottomBar = { BottomBar(tab, peopleDot = state?.anyUnread == true) { tab = it } },
         ) { padding ->
             Box(Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding).imePadding()) {
@@ -451,6 +510,12 @@ fun App(
                     when (tab) {
                         Tab.Nearby -> NearbyScreen(
                             state.visibleNearby, state.sharedNicknames, state.discoverable, state.keepOpenHint, state.nearbyNoticeSeen,
+                            connection = when {
+                                !state.radioOn -> NearbyConnection.Off
+                                state.connectedPhones == 0 -> NearbyConnection.Searching
+                                state.catchingUp -> NearbyConnection.CatchingUp
+                                else -> NearbyConnection.Connected
+                            },
                             // Dismissed until the app restarts.
                             onDismissKeepOpen = { running.post { messaging.keepOpenHint(false) } },
                             onNoticeSeen = { running.post { messaging.nearbyNoticeSeen() } },
@@ -487,10 +552,32 @@ fun App(
                 if (holding) HoldHint(Modifier.align(Alignment.TopCenter))
             }
         }
-    } } }
+    } } } }
 }
 
 private enum class Picking { New, Add }
+
+/** Calls [close] when the finger drags a list, as iPhone apps close the keyboard; a scroll the app makes doesn't count. */
+private fun closeKeyboardOnDrag(close: () -> Unit) = object : NestedScrollConnection {
+    override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+        if (source == NestedScrollSource.UserInput && available.y != 0f) close()
+        return Offset.Zero
+    }
+}
+
+/**
+ * Calls [close] on a tap that nothing under it handled, as a tap on a list or empty space. It watches
+ * before the screen does, so a list that takes the touch for scrolling can't hide the tap; a button or
+ * text field that handles it consumes the lift, and then nothing happens.
+ */
+private fun Modifier.closeKeyboardOnTap(close: () -> Unit) = pointerInput(Unit) {
+    awaitEachGesture {
+        awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+        // Null when the finger moved away or something consumed the lift.
+        val up = waitForUpOrCancellation(PointerEventPass.Final)
+        if (up != null) close()
+    }
+}
 
 /**
  * Shows [content] in [language]'s strings (FR-12, #74): System follows the phone; English and Hindi
@@ -638,9 +725,14 @@ private const val BANNER_MILLIS = 4_000L
 /** Every top bar's height: the 44 dp logo or back button and its padding. */
 private val TOP_BAR_HEIGHT = 64.dp
 
+/** The tab bar's height above the system's bottom inset. */
+private val TAB_BAR_HEIGHT = 64.dp
+
 @Composable
 private fun BottomBar(selected: Tab, peopleDot: Boolean, onSelect: (Tab) -> Unit) {
-    NavigationBar {
+    // Material's 80 dp bar leaves a tall gap above the home indicator on iPhones.
+    val bottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    NavigationBar(Modifier.height(TAB_BAR_HEIGHT + bottom)) {
         Tab.entries.forEach { tab ->
             NavigationBarItem(
                 selected = tab == selected,

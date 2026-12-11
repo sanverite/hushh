@@ -1,8 +1,15 @@
 package app.neel
 
+import neel.shared.generated.resources.nearby_quiet_body
+import neel.shared.generated.resources.nearby_quiet_title
+import neel.shared.generated.resources.nearby_status_catching_up
+import neel.shared.generated.resources.nearby_status_searching
+import androidx.compose.foundation.layout.width
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -73,6 +80,23 @@ import kotlinx.datetime.toLocalDateTime
 import org.jetbrains.compose.resources.stringResource
 import kotlin.time.Instant
 
+/** What Nearby tells the user while it waits: Bluetooth off has its own warning. */
+enum class NearbyConnection { Off, Searching, CatchingUp, Connected }
+
+/** One quiet line above the posts while no phone is connected yet, or while catching up from one. */
+@Composable
+private fun StatusLine(connection: NearbyConnection) {
+    Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+        CircularProgressIndicator(Modifier.size(12.dp), strokeWidth = 1.5.dp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Spacer(Modifier.width(8.dp))
+        Text(
+            stringResource(if (connection == NearbyConnection.Searching) Res.string.nearby_status_searching else Res.string.nearby_status_catching_up),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+}
+
 @Composable
 fun NearbyScreen(
     messages: List<NearbyPost>,
@@ -80,6 +104,7 @@ fun NearbyScreen(
     discoverable: Boolean,
     keepOpenHint: Boolean,
     noticeSeen: Boolean?,
+    connection: NearbyConnection,
     onDismissKeepOpen: () -> Unit,
     onNoticeSeen: () -> Unit,
     onAction: (Fingerprint, PostAction) -> Unit,
@@ -103,8 +128,14 @@ fun NearbyScreen(
             Banner(BannerKind.Info, stringResource(Res.string.nearby_keep_open), banner, stringResource(Res.string.nearby_keep_open_dismiss), onDismissKeepOpen)
         }
         if (messages.isEmpty()) {
-            EmptyState(Res.string.nearby_searching_title, Res.string.nearby_searching_body, Modifier.weight(1f))
+            when (connection) {
+                NearbyConnection.Searching -> EmptyState(Res.string.nearby_searching_title, Res.string.nearby_searching_body, Modifier.weight(1f))
+                NearbyConnection.CatchingUp -> EmptyState(Res.string.nearby_status_catching_up, Res.string.nearby_searching_body, Modifier.weight(1f))
+                NearbyConnection.Connected -> EmptyState(Res.string.nearby_quiet_title, Res.string.nearby_quiet_body, Modifier.weight(1f))
+                NearbyConnection.Off -> Spacer(Modifier.weight(1f))
+            }
         } else {
+            if (connection == NearbyConnection.Searching || connection == NearbyConnection.CatchingUp) StatusLine(connection)
             val listState = rememberLazyListState()
             LaunchedEffect(messages.size) { listState.animateScrollToItem(messages.lastIndex) }
             LazyColumn(
@@ -156,11 +187,13 @@ private fun PostBubble(message: NearbyPost, showTag: Boolean, onAction: (Fingerp
                 }
             }
         }
+        val focus = LocalFocusManager.current
         MessageBubble(
             message.isMine,
             message.text,
             timeOf(message.timestamp),
-            if (sender != null) Modifier.combinedClickable(onClick = {}, onLongClick = { menu = true }) else Modifier,
+            // A tap does what a tap on the list does: it closes the keyboard.
+            if (sender != null) Modifier.combinedClickable(onClick = { focus.clearFocus() }, onLongClick = { menu = true }) else Modifier,
             nickname = message.nickname,
             tag = if (showTag) message.tag else null,
         )
