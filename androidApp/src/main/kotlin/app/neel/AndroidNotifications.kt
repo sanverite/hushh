@@ -35,7 +35,8 @@ class AndroidNotifications(private val context: Context) : Notifications {
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
         val notification = Notification.Builder(context, CHANNEL)
-            .setSmallIcon(android.R.drawable.stat_notify_chat)
+            .setSmallIcon(R.drawable.ic_stat_neel)
+            .setColor(0xFF0B7A6B.toInt())
             .setContentTitle(context.getString(R.string.app_name))
             .setContentText(text)
             .setContentIntent(open)

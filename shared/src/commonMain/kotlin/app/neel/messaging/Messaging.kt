@@ -571,8 +571,13 @@ class Messaging(
     private fun receive(packet: Packet) {
         if (packet.type != Packet.TYPE_MESSAGE) return
         val sender = PeerId(packet.senderId)
-        val nickname = nicknames[sender] ?: return
         val text = packet.payload.decodeUtf8OrNull() ?: return
+        // Our own post, caught up after a restart: shown as ours, under the Nickname we have now.
+        val me = identity.me
+        if (me != null && PeerId.of(me.identity.noisePublicKey) == sender) {
+            return add(NearbyPost(sender, null, me.nickname, text, packet.timestamp, now, isMine = true))
+        }
+        val nickname = nicknames[sender] ?: return
         add(NearbyPost(sender, identity.fingerprintOf(sender), nickname, text, packet.timestamp, now, isMine = false))
     }
 

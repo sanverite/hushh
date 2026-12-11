@@ -1,5 +1,28 @@
 package app.neel
 
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.foundation.gestures.waitForUpOrCancellation
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import neel.shared.generated.resources.nearby_looking
+import androidx.compose.foundation.layout.RowScope
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.NavigationBarItemDefaults
+import androidx.compose.ui.semantics.Role
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.height
+import neel.shared.generated.resources.ic_qr
+import neel.shared.generated.resources.ic_plus
+import neel.shared.generated.resources.ic_chat
+import neel.shared.generated.resources.ic_people
+import neel.shared.generated.resources.ic_settings
+import neel.shared.generated.resources.settings_verify
+import neel.shared.generated.resources.group_new
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.key
 import app.neel.messaging.Appearance
@@ -9,20 +32,9 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.ui.input.pointer.PointerEventPass
-import androidx.compose.ui.input.nestedscroll.nestedScroll
-import androidx.compose.ui.input.nestedscroll.NestedScrollSource
-import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
-import androidx.compose.foundation.gestures.waitForUpOrCancellation
-import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.isSystemInDarkTheme
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.asPaddingValues
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBars
-import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -39,10 +51,6 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Home
-import androidx.compose.material.icons.outlined.Person
-import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -53,6 +61,10 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
+import androidx.compose.material3.Typography
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.unit.TextUnit
+import androidx.compose.ui.unit.sp
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -82,6 +94,9 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -100,47 +115,116 @@ import neel.shared.generated.resources.banner_group
 import neel.shared.generated.resources.banner_invite
 import kotlin.time.Clock
 import neel.shared.generated.resources.Res
-import neel.shared.generated.resources.bluetooth_off
-import neel.shared.generated.resources.app_logo_letter
+import neel.shared.generated.resources.logo_mark
 import neel.shared.generated.resources.group_invited
 import neel.shared.generated.resources.group_members
 import neel.shared.generated.resources.nearby_count
+import neel.shared.generated.resources.bluetooth_off
 import neel.shared.generated.resources.notification_direct
 import neel.shared.generated.resources.notification_group
 import neel.shared.generated.resources.notification_invite
 import neel.shared.generated.resources.panic_erasing_body
 import neel.shared.generated.resources.panic_erasing_title
-import neel.shared.generated.resources.panic_hold_hint
+import neel.shared.generated.resources.panic_hold_body
+import neel.shared.generated.resources.panic_hold_title
 import neel.shared.generated.resources.tab_nearby
 import neel.shared.generated.resources.tab_people
 import neel.shared.generated.resources.tab_settings
 import org.jetbrains.compose.resources.StringResource
+import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.compose.resources.stringResource
 
-private val Accent = Color(0xFF3ED6C0)
-
 /** Red is only for Panic Wipe and other danger. */
-internal val Danger = Color(0xFFFF5C5C)
+internal val Danger @Composable get() = MaterialTheme.colorScheme.error
 
+/*
+ * The design's Theme colours (design/neel.figcraft): bg, surface (cards and bars), surface2 (bubbles,
+ * fields), border, text, textMuted, accent and accentSoft, danger, warning. Warning is tertiary.
+ */
 private val DarkColors = darkColorScheme(
-    primary = Accent,
-    onPrimary = Color(0xFF0E1116),
-    primaryContainer = Color(0xFF1F4D44),
-    onPrimaryContainer = Color(0xFFE6F7F3),
-    secondaryContainer = Color(0xFF12332E),
-    onSecondaryContainer = Accent,
+    primary = Color(0xFF3DD9C1),
+    onPrimary = Color(0xFF04211C),
+    primaryContainer = Color(0xFF123A35),
+    onPrimaryContainer = Color(0xFF3DD9C1),
+    secondaryContainer = Color(0xFF123A35),
+    onSecondaryContainer = Color(0xFF3DD9C1),
+    tertiary = Color(0xFFF5B942),
+    tertiaryContainer = Color(0xFF3A2C10),
+    error = Color(0xFFFF5A5F),
+    onError = Color.White,
+    errorContainer = Color(0xFF3A1618),
     background = Color(0xFF0E1116),
+    onBackground = Color(0xFFF2F4F8),
     surface = Color(0xFF0E1116),
-    surfaceContainer = Color(0xFF171B21),
-    surfaceContainerHigh = Color(0xFF1E232B),
+    onSurface = Color(0xFFF2F4F8),
+    onSurfaceVariant = Color(0xFF9AA3B2),
+    surfaceContainer = Color(0xFF171B22),
+    surfaceContainerHigh = Color(0xFF222833),
+    surfaceContainerHighest = Color(0xFF222833),
+    outline = Color(0xFF9AA3B2),
+    outlineVariant = Color(0xFF2C3340),
 )
 
 private val LightColors = lightColorScheme(
-    primary = Color(0xFF0E8F7E),
-    primaryContainer = Color(0xFFCFF3EC),
-    secondaryContainer = Color(0xFFCFF3EC),
-    onSecondaryContainer = Color(0xFF0E8F7E),
+    primary = Color(0xFF0B7A6B),
+    onPrimary = Color.White,
+    primaryContainer = Color(0xFFD7F2EC),
+    onPrimaryContainer = Color(0xFF0B7A6B),
+    secondaryContainer = Color(0xFFD7F2EC),
+    onSecondaryContainer = Color(0xFF0B7A6B),
+    tertiary = Color(0xFF8A5A00),
+    tertiaryContainer = Color(0xFFFFF1D1),
+    error = Color(0xFFC8282E),
+    onError = Color.White,
+    errorContainer = Color(0xFFFBE3E4),
+    background = Color(0xFFF7F8FA),
+    onBackground = Color(0xFF12161C),
+    surface = Color(0xFFF7F8FA),
+    onSurface = Color(0xFF12161C),
+    onSurfaceVariant = Color(0xFF5B6472),
+    surfaceContainer = Color.White,
+    surfaceContainerHigh = Color(0xFFEEF0F4),
+    surfaceContainerHighest = Color(0xFFEEF0F4),
+    outline = Color(0xFF5B6472),
+    outlineVariant = Color(0xFFD9DDE5),
 )
+
+/**
+ * Each platform's type sizes: iOS's large title, 17 pt body and 15 pt subtitles; Android's 22 sp
+ * top-bar title and 16 sp body. headlineMedium is a tab's title, titleMedium a row's or bar's title,
+ * bodyLarge body text, bodyMedium a row's second line, bodySmall footnotes, labelSmall captions.
+ */
+private fun typography(ios: Boolean): Typography {
+    fun style(size: Int, weight: FontWeight = FontWeight.Normal, line: Int = 0) =
+        TextStyle(fontSize = size.sp, fontWeight = weight, lineHeight = if (line > 0) line.sp else TextUnit.Unspecified)
+    return if (ios) Typography(
+        headlineLarge = style(34, FontWeight.Bold),
+        headlineMedium = style(34, FontWeight.Bold),
+        headlineSmall = style(22, FontWeight.Bold, 28),
+        titleLarge = style(20, FontWeight.SemiBold),
+        titleMedium = style(17, FontWeight.SemiBold),
+        titleSmall = style(15, FontWeight.SemiBold),
+        bodyLarge = style(17, line = 22),
+        bodyMedium = style(15, line = 20),
+        bodySmall = style(13, line = 18),
+        labelLarge = style(17, FontWeight.SemiBold),
+        labelMedium = style(13),
+        labelSmall = style(11, FontWeight.Medium),
+    ) else Typography(
+        headlineLarge = style(28, FontWeight.Bold),
+        headlineMedium = style(22, FontWeight.SemiBold),
+        headlineSmall = style(22, FontWeight.SemiBold, 28),
+        titleLarge = style(22),
+        titleMedium = style(16, FontWeight.Medium),
+        titleSmall = style(14, FontWeight.SemiBold),
+        bodyLarge = style(16, line = 22),
+        bodyMedium = style(14, line = 20),
+        bodySmall = style(12, line = 16),
+        labelLarge = style(15, FontWeight.SemiBold),
+        labelMedium = style(14, FontWeight.SemiBold),
+        labelSmall = style(12, FontWeight.Medium),
+    )
+}
 
 /** Where the app keeps its sealed store: the platform keystore and a folder. */
 class Storage(val keystore: Keystore, val dirPath: String)
@@ -210,12 +294,12 @@ fun App(
         Appearance.Light -> false
         Appearance.Dark -> true
     }
-    Localized(state?.language ?: Language.System) { MaterialTheme(colorScheme = if (dark) DarkColors else LightColors) {
+    Localized(state?.language ?: Language.System) { MaterialTheme(colorScheme = if (dark) DarkColors else LightColors, typography = typography(isIos)) {
     // Draws the theme's background and gives every screen its text colour. A tap outside a text
     // field closes the keyboard: iOS has no back button to do it.
     val focus = LocalFocusManager.current
     val onDrag = remember(focus) { closeKeyboardOnDrag { focus.clearFocus() } }
-    Surface(Modifier.fillMaxSize().closeKeyboardOnTap { focus.clearFocus() }.nestedScroll(onDrag)) { Box(Modifier.fillMaxSize()) {
+    Surface(Modifier.fillMaxSize().closeKeyboardOnTap { focus.clearFocus() }.nestedScroll(onDrag), color = MaterialTheme.colorScheme.background) { Box(Modifier.fillMaxSize()) {
         // The radio starts once first launch is done: on iOS, starting it is what asks for Bluetooth.
         LaunchedEffect(core, state?.started) { if (state?.started == true && startRadio != null) core?.startRadio(startRadio) }
         // Notifies only in the background, and opening the app clears it.
@@ -349,6 +433,8 @@ fun App(
                 modifier = Modifier.zIndex(1f).align(Alignment.TopCenter).statusBarsPadding().padding(start = 12.dp, end = 12.dp, top = TOP_BAR_HEIGHT),
             )
         }
+        // While the logo is held, a red edge round the whole screen: seen even where the hand covers the message.
+        if (holding) Box(Modifier.zIndex(2f).fillMaxSize().border(3.dp, Danger.copy(alpha = 0.8f)))
         if (erasing) {
             ErasingScreen()
             return@Surface
@@ -361,8 +447,8 @@ fun App(
             LaunchedEffect(foreground) { if (foreground && permissions != null) grants = permissions.check() }
             Box {
                 FirstLaunchScreen(
-                    nickname, grants,
-                    logo = { PanicLogo(holding, { holding = it }, wipe) },
+                    nickname, grants, holding,
+                    logo = { PanicLogo(holding, { holding = it }, wipe, size = 72.dp) },
                     onNicknameChange = { new ->
                         nickname = new
                         firstRun.post { saveNickname(new) }
@@ -376,7 +462,6 @@ fun App(
                     onFix = { permissions?.openSettings() },
                     onStart = { firstRun.post { messaging.start() } },
                 )
-                if (holding) HoldHint(Modifier.align(Alignment.TopCenter).statusBarsPadding())
             }
             return@Surface
         }
@@ -395,9 +480,9 @@ fun App(
                     onScanned = { text -> running.post { scanned(text) } },
                     onTryAgain = { running.post { clearVerifyResult() } },
                     onBack = leave,
+                    holding = holding,
                     logo = { PanicLogo(holding, { holding = it }, wipe) },
                 )
-                if (holding) HoldHint(Modifier.align(Alignment.TopCenter).statusBarsPadding())
             }
             return@Surface
         }
@@ -496,7 +581,12 @@ fun App(
         Scaffold(
             topBar = {
                 Column {
-                    TopBar(tab, state?.peerCount ?: 0, holding, { holding = it }, wipe)
+                    TopBar(tab, state?.peerCount ?: 0, holding, { holding = it }, wipe) {
+                        if (tab == Tab.People && state != null) {
+                            IconButton({ verifying = true }) { NeelIcon(Res.drawable.ic_qr, MaterialTheme.colorScheme.primary, contentDescription = stringResource(Res.string.settings_verify)) }
+                            IconButton({ picking = Picking.New }) { NeelIcon(Res.drawable.ic_plus, MaterialTheme.colorScheme.primary, contentDescription = stringResource(Res.string.group_new)) }
+                        }
+                    }
                     // Off, or not allowed: nothing can be sent or found until it's back.
                     if (state?.radioOn == false) {
                         Banner(BannerKind.Warning, stringResource(Res.string.bluetooth_off), Modifier.padding(start = 12.dp, end = 12.dp, bottom = 8.dp))
@@ -549,7 +639,7 @@ fun App(
                         }
                     }
                 }
-                if (holding) HoldHint(Modifier.align(Alignment.TopCenter))
+                if (holding) Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.5f)))
             }
         }
     } } } }
@@ -607,17 +697,15 @@ private fun groupRows(state: MessagingState): List<GroupRow> {
     return invites + groups
 }
 
-/** Shown while the logo is held: the wipe happens unless they let go. */
+/**
+ * Shown beside the logo while it is held, in place of the title: level with it, not below, where the
+ * hand covers it. The wipe happens unless they let go.
+ */
 @Composable
-private fun HoldHint(modifier: Modifier) {
-    Surface(modifier.fillMaxWidth().padding(horizontal = 12.dp), shape = RoundedCornerShape(12.dp), color = Danger) {
-        Text(
-            stringResource(Res.string.panic_hold_hint),
-            Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-            style = MaterialTheme.typography.bodyMedium,
-            fontWeight = FontWeight.SemiBold,
-            color = Color.White,
-        )
+internal fun HoldMessage(modifier: Modifier = Modifier) {
+    Column(modifier, verticalArrangement = Arrangement.Center) {
+        Text(stringResource(Res.string.panic_hold_title), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, color = Danger)
+        Text(stringResource(Res.string.panic_hold_body), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 
@@ -630,11 +718,7 @@ private fun ErasingScreen() {
             verticalArrangement = Arrangement.Center,
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            Surface(Modifier.size(40.dp), shape = CircleShape, color = Danger) {
-                Box(contentAlignment = Alignment.Center) {
-                    Text(stringResource(Res.string.app_logo_letter), fontWeight = FontWeight.Bold, color = Color.White)
-                }
-            }
+            Icon(painterResource(Res.drawable.logo_mark), contentDescription = null, Modifier.size(40.dp), tint = Danger)
             Spacer(Modifier.size(20.dp))
             Text(stringResource(Res.string.panic_erasing_title), style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
             Spacer(Modifier.size(12.dp))
@@ -658,21 +742,23 @@ private val Tab.label: StringResource
     }
 
 @Composable
-private fun TopBar(tab: Tab, peerCount: Int, holding: Boolean, onHoldingChange: (Boolean) -> Unit, onWipe: () -> Unit) {
+private fun TopBar(tab: Tab, peerCount: Int, holding: Boolean, onHoldingChange: (Boolean) -> Unit, onWipe: () -> Unit, actions: @Composable RowScope.() -> Unit) {
     Row(
         Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 12.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         PanicLogo(holding, onHoldingChange, onWipe)
-        Spacer(Modifier.width(10.dp))
-        Text(stringResource(tab.label), style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
-        if (peerCount > 0) {
+        Spacer(Modifier.width(6.dp))
+        if (holding) return@Row HoldMessage(Modifier.weight(1f))
+        Text(stringResource(tab.label), style = MaterialTheme.typography.headlineMedium, modifier = Modifier.weight(1f))
+        actions()
+        if (tab == Tab.Nearby) {
             Surface(shape = CircleShape, color = MaterialTheme.colorScheme.secondaryContainer) {
                 Row(Modifier.padding(horizontal = 10.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                     Box(Modifier.size(6.dp).background(MaterialTheme.colorScheme.primary, CircleShape))
                     Spacer(Modifier.width(6.dp))
                     Text(
-                        stringResource(Res.string.nearby_count, peerCount),
+                        if (peerCount > 0) stringResource(Res.string.nearby_count, peerCount) else stringResource(Res.string.nearby_looking),
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSecondaryContainer,
                     )
@@ -682,42 +768,58 @@ private fun TopBar(tab: Tab, peerCount: Int, holding: Boolean, onHoldingChange: 
     }
 }
 
-/** The logo. Held for 2 s, a red ring fills around it and Panic Wipe runs; letting go early cancels. */
+/**
+ * The logo: the mark on a rounded tile, [size] wide. Held for 2 s, a red ring fills around it and Panic
+ * Wipe runs; letting go early cancels.
+ */
 @Composable
-internal fun PanicLogo(holding: Boolean, onHoldingChange: (Boolean) -> Unit, onWipe: () -> Unit) {
+internal fun PanicLogo(holding: Boolean, onHoldingChange: (Boolean) -> Unit, onWipe: () -> Unit, size: Dp = 32.dp) {
     val progress = remember { Animatable(0f) }
     val setHolding by rememberUpdatedState(onHoldingChange)
+    val haptics = LocalHapticFeedback.current
+    val danger = Danger
     LaunchedEffect(holding) {
         if (!holding) return@LaunchedEffect progress.snapTo(0f)
-        progress.animateTo(1f, tween(HOLD_MILLIS, easing = LinearEasing))
+        // A light tap each second and a strong one just before the wipe: felt even when the hand hides the screen.
+        for (second in 1..HOLD_SECONDS) {
+            haptics.performHapticFeedback(HapticFeedbackType.SegmentTick)
+            progress.animateTo(second.toFloat() / HOLD_SECONDS, tween(1_000, easing = LinearEasing))
+        }
+        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
         onWipe()
         setHolding(false)
     }
     Box(
-        Modifier.size(44.dp)
+        Modifier.size(size + 12.dp)
             .pointerInput(Unit) {
                 detectTapGestures(onPress = {
                     setHolding(true)
-                    tryAwaitRelease()
-                    setHolding(false)
+                    // Also when the gesture is cut off, as by the logo leaving the screen: a hold never
+                    // outlives the finger, so a tap can't wipe.
+                    try {
+                        tryAwaitRelease()
+                    } finally {
+                        setHolding(false)
+                    }
                 })
             }
             .drawBehind {
                 val stroke = 3.dp.toPx()
-                drawArc(Danger, -90f, 360f * progress.value, useCenter = false, topLeft = Offset(stroke / 2, stroke / 2),
-                    size = Size(size.width - stroke, size.height - stroke), style = Stroke(stroke))
+                drawArc(danger, -90f, 360f * progress.value, useCenter = false, topLeft = Offset(stroke / 2, stroke / 2),
+                    size = Size(this.size.width - stroke, this.size.height - stroke), style = Stroke(stroke))
             },
         contentAlignment = Alignment.Center,
     ) {
-        Surface(Modifier.size(32.dp), shape = CircleShape, color = MaterialTheme.colorScheme.primary) {
-            Box(contentAlignment = Alignment.Center) {
-                Text(stringResource(Res.string.app_logo_letter), fontWeight = FontWeight.Bold)
-            }
+        Box(
+            Modifier.size(size).background(MaterialTheme.colorScheme.secondaryContainer, RoundedCornerShape(size / 4)),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(painterResource(Res.drawable.logo_mark), contentDescription = null, Modifier.size(size * 0.62f), tint = MaterialTheme.colorScheme.primary)
         }
     }
 }
 
-private const val HOLD_MILLIS = 2_000
+private const val HOLD_SECONDS = 2
 
 /** How long the new-message banner stays. */
 private const val BANNER_MILLIS = 4_000L
@@ -725,33 +827,46 @@ private const val BANNER_MILLIS = 4_000L
 /** Every top bar's height: the 44 dp logo or back button and its padding. */
 private val TOP_BAR_HEIGHT = 64.dp
 
-/** The tab bar's height above the system's bottom inset. */
-private val TAB_BAR_HEIGHT = 64.dp
-
+/** The tabs: iOS's tab bar with a hairline above it, Android's navigation bar with its pill. A dot, no count (FR-11), while anything in People is unread. */
 @Composable
 private fun BottomBar(selected: Tab, peopleDot: Boolean, onSelect: (Tab) -> Unit) {
-    // Material's 80 dp bar leaves a tall gap above the home indicator on iPhones.
-    val bottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-    NavigationBar(Modifier.height(TAB_BAR_HEIGHT + bottom)) {
+    val colors = MaterialTheme.colorScheme
+    fun Tab.icon() = when (this) {
+        Tab.Nearby -> Res.drawable.ic_chat
+        Tab.People -> Res.drawable.ic_people
+        Tab.Settings -> Res.drawable.ic_settings
+    }
+    @Composable
+    fun Icon(tab: Tab, tint: Color) = BadgedBox(badge = { if (tab == Tab.People && peopleDot) Badge(containerColor = colors.primary) }) { NeelIcon(tab.icon(), tint) }
+    if (!isIos) {
+        NavigationBar(containerColor = colors.surfaceContainer) {
+            Tab.entries.forEach { tab ->
+                NavigationBarItem(
+                    selected = tab == selected,
+                    onClick = { onSelect(tab) },
+                    icon = { Icon(tab, if (tab == selected) colors.primary else colors.onSurfaceVariant) },
+                    label = { Text(stringResource(tab.label), style = MaterialTheme.typography.labelSmall) },
+                    colors = NavigationBarItemDefaults.colors(indicatorColor = colors.secondaryContainer, selectedTextColor = colors.onSurface, unselectedTextColor = colors.onSurfaceVariant),
+                )
+            }
+        }
+        return
+    }
+    Row(
+        Modifier.fillMaxWidth().background(colors.surfaceContainer)
+            .drawBehind { drawLine(colors.outlineVariant, Offset.Zero, Offset(size.width, 0f), 0.5.dp.toPx()) }
+            .navigationBarsPadding(),
+    ) {
         Tab.entries.forEach { tab ->
-            NavigationBarItem(
-                selected = tab == selected,
-                onClick = { onSelect(tab) },
-                icon = {
-                    // A dot, no count (FR-11), while anything in People is unread.
-                    BadgedBox(badge = { if (tab == Tab.People && peopleDot) Badge() }) {
-                        Icon(
-                            when (tab) {
-                                Tab.Nearby -> Icons.Outlined.Home
-                                Tab.People -> Icons.Outlined.Person
-                                Tab.Settings -> Icons.Outlined.Settings
-                            },
-                            contentDescription = null,
-                        )
-                    }
-                },
-                label = { Text(stringResource(tab.label)) },
-            )
+            val tint = if (tab == selected) colors.primary else colors.onSurfaceVariant
+            Column(
+                Modifier.weight(1f).height(49.dp).clickable(remember { MutableInteractionSource() }, indication = null, role = Role.Tab) { onSelect(tab) }.padding(top = 6.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Icon(tab, tint)
+                Spacer(Modifier.height(2.dp))
+                Text(stringResource(tab.label), style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp), color = tint)
+            }
         }
     }
 }

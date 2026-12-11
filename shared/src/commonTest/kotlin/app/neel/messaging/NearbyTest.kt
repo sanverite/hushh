@@ -113,4 +113,18 @@ class NearbyTest {
         assertEquals(true, mesh.phones[0].state.nearbyNoticeSeen)
         assertEquals(true, mesh.restart(0).state.nearbyNoticeSeen)
     }
+
+    @Test
+    fun afterARestartOurOwnPostsComeBackFromCatchUpAsOurs() = withSodium {
+        // Nearby is kept in memory only: after a restart our posts come back only from a neighbour's
+        // catch-up reply, sent by our own Peer ID.
+        val mesh = TestMesh(2, listOf(0 to 1))
+        mesh.phones[0].post("mine")
+        mesh.settle(2_000)
+        mesh.phones[1].post("theirs")
+        mesh.settle(2_000)
+        val again = mesh.restart(0)
+        mesh.settle(30_000)
+        assertEquals(listOf("mine" to true, "theirs" to false), again.state.nearby.map { it.text to it.isMine })
+    }
 }

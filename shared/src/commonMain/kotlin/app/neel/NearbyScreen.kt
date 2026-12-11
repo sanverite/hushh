@@ -1,15 +1,17 @@
 package app.neel
 
 import neel.shared.generated.resources.nearby_quiet_body
+import neel.shared.generated.resources.nearby_not_saved
 import neel.shared.generated.resources.nearby_quiet_title
 import neel.shared.generated.resources.nearby_status_catching_up
 import neel.shared.generated.resources.nearby_status_searching
 import androidx.compose.foundation.layout.width
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
-import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -23,7 +25,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -55,10 +57,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import app.neel.identity.Fingerprint
 import app.neel.messaging.Messaging
 import app.neel.messaging.NearbyPost
+import neel.shared.generated.resources.ic_block
+import neel.shared.generated.resources.ic_chat
+import neel.shared.generated.resources.ic_star
 import neel.shared.generated.resources.Res
 import neel.shared.generated.resources.nearby_bytes_left
 import neel.shared.generated.resources.nearby_composer_hint
@@ -129,8 +135,16 @@ fun NearbyScreen(
         }
         if (messages.isEmpty()) {
             when (connection) {
-                NearbyConnection.Searching -> EmptyState(Res.string.nearby_searching_title, Res.string.nearby_searching_body, Modifier.weight(1f))
-                NearbyConnection.CatchingUp -> EmptyState(Res.string.nearby_status_catching_up, Res.string.nearby_searching_body, Modifier.weight(1f))
+                NearbyConnection.Searching -> CenterState(stringResource(Res.string.nearby_searching_title), stringResource(Res.string.nearby_searching_body), Modifier.weight(1f), art = { Radar() }) {
+                    // Nearby is kept in memory only (FR-3): say so, or an empty Nearby after a restart looks like lost posts.
+                    Text(
+                        stringResource(Res.string.nearby_not_saved),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center,
+                    )
+                }
+                NearbyConnection.CatchingUp -> CenterState(stringResource(Res.string.nearby_status_catching_up), stringResource(Res.string.nearby_searching_body), Modifier.weight(1f), art = { Radar() })
                 NearbyConnection.Connected -> EmptyState(Res.string.nearby_quiet_title, Res.string.nearby_quiet_body, Modifier.weight(1f))
                 NearbyConnection.Off -> Spacer(Modifier.weight(1f))
             }
@@ -141,10 +155,19 @@ fun NearbyScreen(
             LazyColumn(
                 Modifier.weight(1f).fillMaxWidth(),
                 state = listState,
-                contentPadding = PaddingValues(16.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                items(messages) { PostBubble(it, it.nickname in sharedNicknames, onAction) }
+                itemsIndexed(messages) { i, post ->
+                    Column {
+                        val before = messages.getOrNull(i - 1)
+                        val stretch = startsStretch(before?.timestamp, post.timestamp)
+                        if (stretch) Caption(timeOf(post.timestamp))
+                        // The name once per run of posts from the same person.
+                        val newAuthor = stretch || before?.sender != post.sender || before.nickname != post.nickname
+                        PostBubble(post, post.nickname in sharedNicknames, newAuthor, onAction)
+                    }
+                }
             }
         }
         Composer(onSend)
@@ -166,19 +189,37 @@ enum class PostAction { MessagePrivately, Favourite, Block }
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun PostBubble(message: NearbyPost, showTag: Boolean, onAction: (Fingerprint, PostAction) -> Unit) {
+private fun PostBubble(message: NearbyPost, showTag: Boolean, showAuthor: Boolean, onAction: (Fingerprint, PostAction) -> Unit) {
     var menu by remember { mutableStateOf(false) }
     val sender = message.fingerprint
+    val focus = LocalFocusManager.current
     Box(Modifier.fillMaxWidth(), contentAlignment = if (message.isMine) Alignment.CenterEnd else Alignment.CenterStart) {
+        MessageBubble(
+            message.isMine,
+            message.text,
+            author = if (!showAuthor) null else if (showTag) "${message.nickname} ${message.tag}" else message.nickname,
+            // A tap does what a tap on the list does: it closes the keyboard.
+            bubbleModifier = if (sender != null) Modifier.combinedClickable(onClick = { focus.clearFocus() }, onLongClick = { menu = true }) else Modifier,
+        )
         if (sender != null) {
-            DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                for ((action, label) in listOf(
-                    PostAction.MessagePrivately to Res.string.nearby_message_privately,
-                    PostAction.Favourite to Res.string.people_favourite,
-                    PostAction.Block to Res.string.nearby_block,
-                )) {
+            val actions = listOf(
+                Triple(PostAction.MessagePrivately, Res.string.nearby_message_privately, Res.drawable.ic_chat),
+                Triple(PostAction.Favourite, Res.string.people_favourite, Res.drawable.ic_star),
+                Triple(PostAction.Block, Res.string.nearby_block, Res.drawable.ic_block),
+            )
+            DropdownMenu(
+                expanded = menu,
+                onDismissRequest = { menu = false },
+                shape = RoundedCornerShape(if (isIos) 13.dp else 4.dp),
+                containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+            ) {
+                for ((action, label, icon) in actions) {
+                    val color = if (action == PostAction.Block) Danger else MaterialTheme.colorScheme.onSurface
                     DropdownMenuItem(
-                        text = { Text(stringResource(label), color = if (action == PostAction.Block) Danger else Color.Unspecified) },
+                        text = { Text(stringResource(label), style = MaterialTheme.typography.bodyLarge, color = color) },
+                        // iOS puts the icon after the words; Android before.
+                        leadingIcon = if (isIos) null else ({ NeelIcon(icon, color) }),
+                        trailingIcon = if (isIos) ({ NeelIcon(icon, color, 20.dp) }) else null,
                         onClick = {
                             menu = false
                             onAction(sender, action)
@@ -187,56 +228,19 @@ private fun PostBubble(message: NearbyPost, showTag: Boolean, onAction: (Fingerp
                 }
             }
         }
-        val focus = LocalFocusManager.current
-        MessageBubble(
-            message.isMine,
-            message.text,
-            timeOf(message.timestamp),
-            // A tap does what a tap on the list does: it closes the keyboard.
-            if (sender != null) Modifier.combinedClickable(onClick = { focus.clearFocus() }, onLongClick = { menu = true }) else Modifier,
-            nickname = message.nickname,
-            tag = if (showTag) message.tag else null,
-        )
     }
 }
 
-/** The composer every screen shares: it stops at 255 UTF-8 bytes and, near the end, shows what's left. */
+/** Searching: a dot in two soft rings. */
 @Composable
-internal fun Composer(onSend: (String) -> Unit, hint: String = stringResource(Res.string.nearby_composer_hint)) {
-    var text by rememberSaveable { mutableStateOf("") }
-    val send = {
-        onSend(text.trim())
-        text = ""
-    }
-    Row(Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-        TextField(
-            value = text,
-            onValueChange = { if (Messaging.bytesLeft(it) >= 0) text = it },
-            modifier = Modifier.weight(1f),
-            placeholder = { Text(hint) },
-            supportingText = Messaging.bytesLeft(text).takeIf { it <= BYTES_LEFT_SHOWN }?.let { left ->
-                { Text(stringResource(Res.string.nearby_bytes_left, left), color = WarningText) }
-            },
-            shape = RoundedCornerShape(24.dp),
-            maxLines = 4,
-            // Autocorrect learns from what is typed; this text must not outlive a Panic Wipe.
-            keyboardOptions = KeyboardOptions(autoCorrectEnabled = false),
-            colors = TextFieldDefaults.colors(
-                focusedIndicatorColor = Color.Transparent,
-                unfocusedIndicatorColor = Color.Transparent,
-            ),
-        )
-        Spacer(Modifier.size(8.dp))
-        FilledIconButton(onClick = send, enabled = text.isNotBlank(), modifier = Modifier.size(52.dp), shape = CircleShape) {
-            Icon(Icons.AutoMirrored.Filled.Send, contentDescription = stringResource(Res.string.nearby_send))
+private fun Radar() {
+    val colors = MaterialTheme.colorScheme
+    Box(Modifier.size(140.dp).background(colors.secondaryContainer.copy(alpha = 0.6f), CircleShape), contentAlignment = Alignment.Center) {
+        Box(Modifier.size(90.dp).background(colors.secondaryContainer, CircleShape), contentAlignment = Alignment.Center) {
+            Box(Modifier.size(46.dp).background(colors.primary, CircleShape))
         }
     }
 }
-
-/** The counter shows once this few bytes are left. */
-private const val BYTES_LEFT_SHOWN = 40
-
-internal val WarningText @Composable get() = if (isDark()) Color(0xFFF2B33D) else Color(0xFF8A5A00)
 
 internal fun timeOf(epochMillis: Long): String {
     val time = Instant.fromEpochMilliseconds(epochMillis).toLocalDateTime(TimeZone.currentSystemDefault())

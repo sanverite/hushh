@@ -13,7 +13,8 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -98,24 +99,30 @@ fun ThreadScreen(
         LazyColumn(
             Modifier.weight(1f).fillMaxWidth(),
             state = list,
-            contentPadding = androidx.compose.foundation.layout.PaddingValues(16.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             if (!person.verified) item { Banner(BannerKind.Warning, stringResource(Res.string.thread_unverified_banner), action = stringResource(Res.string.thread_verify), onAction = onVerify) }
             item { LockNote(autoDelete) }
-            items(messages, key = { it.id }) {
-                MessageBubble(
-                    it.outgoing,
-                    it.text,
-                    timeOf(it.sentAt),
-                    nickname = person.nickname,
-                    status = if (it.outgoing) it.status else null,
-                    note = when {
-                        it.outgoing && it.status == Status.Pending -> stringResource(Res.string.thread_will_send)
-                        it.status == Status.NotSent -> stringResource(Res.string.thread_not_sent)
-                        else -> null
-                    },
-                )
+            // Only the last own message says where it stands, unless an earlier one is still waiting or failed.
+            val lastOwn = messages.indexOfLast { it.outgoing }
+            itemsIndexed(messages, key = { _, it -> it.id }) { i, message ->
+                Column {
+                    if (startsStretch(messages.getOrNull(i - 1)?.sentAt, message.sentAt)) Caption(timeOf(message.sentAt))
+                    val pending = message.outgoing && message.status == Status.Pending
+                    MessageBubble(message.outgoing, message.text, pending = pending)
+                    if (message.outgoing && (i == lastOwn || pending || message.status == Status.NotSent)) {
+                        DeliveryLine(
+                            message.status,
+                            timeOf(message.sentAt),
+                            note = when {
+                                pending -> stringResource(Res.string.thread_will_send)
+                                message.status == Status.NotSent -> stringResource(Res.string.thread_not_sent)
+                                else -> null
+                            },
+                        )
+                    }
+                }
             }
         }
         if (blocked) {
@@ -140,35 +147,16 @@ fun ThreadScreen(
 
 @Composable
 private fun Header(person: Person, blocked: Boolean, onBack: () -> Unit, onFavourite: (Boolean) -> Unit, onBlock: (Boolean) -> Unit) {
-    Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-        IconButton(onClick = onBack) {
-            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(Res.string.thread_back))
-        }
-        Avatar(person.nickname, size = 40)
-        Spacer(Modifier.width(12.dp))
-        Column(Modifier.weight(1f)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(person.nickname, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                if (person.verified) {
-                    Spacer(Modifier.width(6.dp))
-                    VerifiedBadge()
-                }
-            }
-            val trust = stringResource(if (person.verified) Res.string.thread_verified else Res.string.thread_unverified)
-            val where = stringResource(if (person.reachable) Res.string.thread_nearby else Res.string.thread_away)
-            Text(
-                "$trust · $where",
-                style = MaterialTheme.typography.bodySmall,
-                color = if (person.verified) MaterialTheme.colorScheme.primary else WarningText,
-            )
-        }
+    val where = stringResource(if (person.reachable) Res.string.thread_nearby else Res.string.thread_away)
+    val subtitle = if (person.verified) where else stringResource(Res.string.thread_unverified) + " · " + where
+    ChatBar(person.nickname, subtitle, onBack, person.verified) {
         FavouriteStar(person.favourite, onFavourite)
         Box {
             var menu by remember { mutableStateOf(false) }
             IconButton(onClick = { menu = true }) {
-                Icon(Icons.Filled.MoreVert, contentDescription = stringResource(Res.string.thread_more))
+                Icon(Icons.Filled.MoreVert, contentDescription = stringResource(Res.string.thread_more), tint = if (isIos) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface)
             }
-            DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+            DropdownMenu(expanded = menu, onDismissRequest = { menu = false }, containerColor = MaterialTheme.colorScheme.surfaceContainerHigh) {
                 DropdownMenuItem(
                     text = { Text(stringResource(if (blocked) Res.string.thread_unblock else Res.string.nearby_block), color = if (blocked) Color.Unspecified else Danger) },
                     onClick = {
@@ -181,15 +169,8 @@ private fun Header(person: Person, blocked: Boolean, onBack: () -> Unit, onFavou
     }
 }
 
+/** The encryption note at the top of a conversation. */
 @Composable
 internal fun LockNote(autoDelete: AutoDelete) {
-    Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(8.dp), color = MaterialTheme.colorScheme.surfaceContainer) {
-        Text(
-            "🔒  " + stringResource(Res.string.thread_lock, stringResource(autoDelete.label)),
-            Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-    }
+    Caption("🔒 " + stringResource(Res.string.thread_lock, stringResource(autoDelete.label)) + ".")
 }
-

@@ -1,49 +1,40 @@
 package app.neel
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
-import androidx.compose.material.icons.outlined.DateRange
-import androidx.compose.material.icons.outlined.Delete
-import androidx.compose.material.icons.outlined.Edit
-import androidx.compose.material.icons.outlined.Refresh
-import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
-import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import app.neel.messaging.Appearance
 import app.neel.messaging.AutoDelete
 import app.neel.messaging.Language
@@ -54,10 +45,16 @@ import neel.shared.generated.resources.appearance_system
 import neel.shared.generated.resources.auto_delete_day
 import neel.shared.generated.resources.auto_delete_hour
 import neel.shared.generated.resources.auto_delete_week
+import neel.shared.generated.resources.ic_bluetooth
+import neel.shared.generated.resources.ic_globe
+import neel.shared.generated.resources.ic_pencil
+import neel.shared.generated.resources.ic_settings
+import neel.shared.generated.resources.ic_qr
+import neel.shared.generated.resources.ic_timer
+import neel.shared.generated.resources.ic_wipe
 import neel.shared.generated.resources.language_english
 import neel.shared.generated.resources.language_hindi
 import neel.shared.generated.resources.language_system
-import neel.shared.generated.resources.settings_language
 import neel.shared.generated.resources.panic_confirm_body
 import neel.shared.generated.resources.panic_confirm_cancel
 import neel.shared.generated.resources.panic_confirm_erase
@@ -66,8 +63,8 @@ import neel.shared.generated.resources.settings_appearance
 import neel.shared.generated.resources.settings_auto_delete
 import neel.shared.generated.resources.settings_background
 import neel.shared.generated.resources.settings_background_body
+import neel.shared.generated.resources.settings_language
 import neel.shared.generated.resources.settings_nickname
-import neel.shared.generated.resources.settings_nickname_body
 import neel.shared.generated.resources.settings_nickname_hint
 import neel.shared.generated.resources.settings_panic_wipe
 import neel.shared.generated.resources.settings_panic_wipe_body
@@ -77,6 +74,7 @@ import neel.shared.generated.resources.settings_section_app
 import neel.shared.generated.resources.settings_section_you
 import neel.shared.generated.resources.settings_verify
 import neel.shared.generated.resources.settings_verify_body
+import org.jetbrains.compose.resources.DrawableResource
 import org.jetbrains.compose.resources.StringResource
 import org.jetbrains.compose.resources.stringResource
 
@@ -104,139 +102,130 @@ fun SettingsScreen(
     var picking by remember { mutableStateOf(false) }
     var choosing by remember { mutableStateOf(false) }
     var theming by remember { mutableStateOf(false) }
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
-        SectionTitle(Res.string.settings_section_you)
-        SettingRow(
-            { Icon(Icons.Outlined.Edit, contentDescription = null) },
-            stringResource(Res.string.settings_nickname), stringResource(Res.string.settings_nickname_body), value = nickname,
-        ) { editing = true }
-        SettingRow(
-            { Shield(22.dp, MaterialTheme.colorScheme.onSurfaceVariant) },
-            stringResource(Res.string.settings_verify), stringResource(Res.string.settings_verify_body), onClick = onVerify,
-        )
-        SectionTitle(Res.string.settings_section_app)
-        SettingRow(
-            { Icon(Icons.Outlined.Settings, contentDescription = null) },
-            stringResource(Res.string.settings_appearance), value = stringResource(appearance.label),
-        ) { theming = true }
-        SettingRow(
-            // Devanagari's first letter, standing for the language.
-            { Text("अ", style = MaterialTheme.typography.titleMedium) },
-            stringResource(Res.string.settings_language), value = stringResource(language.label),
-        ) { choosing = true }
-        SettingRow(
-            { Icon(Icons.Outlined.DateRange, contentDescription = null) },
-            stringResource(Res.string.settings_auto_delete), value = stringResource(autoDelete.label),
-        ) { picking = true }
+    val colors = MaterialTheme.colorScheme
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = 24.dp)) {
+        SectionHeader(stringResource(Res.string.settings_section_you), first = true)
+        SettingRow(Res.drawable.ic_pencil, colors.primary, stringResource(Res.string.settings_nickname), nickname, last = false) { editing = true }
+        // iOS shows only the title here: the line under it is Android's.
+        SettingRow(Res.drawable.ic_qr, colors.primary, stringResource(Res.string.settings_verify), if (isIos) null else stringResource(Res.string.settings_verify_body), first = false, onClick = onVerify)
+        SectionHeader(stringResource(Res.string.settings_section_app))
+        SettingRow(Res.drawable.ic_settings, Color(0xFF8E8E93), stringResource(Res.string.settings_appearance), stringResource(appearance.label), last = false) { theming = true }
+        SettingRow(Res.drawable.ic_globe, Color(0xFF0A84FF), stringResource(Res.string.settings_language), stringResource(language.label), first = false, last = false) { choosing = true }
+        SettingRow(Res.drawable.ic_timer, Color(0xFFFF9F0A), stringResource(Res.string.settings_auto_delete), stringResource(autoDelete.label), first = false, last = backgroundRelay == null) { picking = true }
         if (backgroundRelay != null) {
-            SettingRow(
-                { Icon(Icons.Outlined.Refresh, contentDescription = null) },
-                stringResource(Res.string.settings_background), stringResource(Res.string.settings_background_body),
-                trailing = { Toggle(backgroundRelay, onBackgroundRelay) },
-            ) { onBackgroundRelay(!backgroundRelay) }
+            ListRow(
+                stringResource(Res.string.settings_background),
+                subtitle = stringResource(Res.string.settings_background_body),
+                first = false,
+                onClick = { onBackgroundRelay(!backgroundRelay) },
+                lead = { LeadIcon(Res.drawable.ic_bluetooth) },
+            ) { Toggle(backgroundRelay, onBackgroundRelay) }
         }
-        HorizontalDivider(Modifier.padding(top = 12.dp))
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            DangerButton(stringResource(Res.string.settings_panic_wipe), { confirming = true })
-            Text(stringResource(Res.string.settings_panic_wipe_body), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            Text(stringResource(Res.string.settings_panic_wipe_tip), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
+        Spacer(Modifier.height(if (isIos) 34.dp else 24.dp))
+        ListRow(
+            stringResource(Res.string.settings_panic_wipe),
+            titleColor = Danger,
+            centered = isIos,
+            onClick = { confirming = true },
+            lead = if (isIos) null else ({ LeadIcon(Res.drawable.ic_wipe, Danger) }),
+        )
+        ListFooter(stringResource(Res.string.settings_panic_wipe_body) + "\n\n" + stringResource(Res.string.settings_panic_wipe_tip))
     }
     if (editing) NicknameSheet(nickname, { editing = false }) {
         editing = false
         onNicknameChange(it)
     }
     if (theming) {
-        Sheet(onDismiss = { theming = false }) {
-            Text(stringResource(Res.string.settings_appearance), style = MaterialTheme.typography.titleMedium)
-            Spacer(Modifier.size(16.dp))
-            SegmentedPicker(Appearance.entries, appearance, { stringResource(it.label) }) {
-                theming = false
-                onAppearance(it)
-            }
-        }
+        PickerSheet(Res.string.settings_appearance, Appearance.entries, appearance, { stringResource(it.label) }, { theming = false }, onAppearance)
     }
     if (choosing) {
-        Sheet(onDismiss = { choosing = false }) {
-            Text(stringResource(Res.string.settings_language), style = MaterialTheme.typography.titleMedium)
-            Spacer(Modifier.size(16.dp))
-            SegmentedPicker(Language.entries, language, { stringResource(it.label) }) {
-                choosing = false
-                onLanguage(it)
-            }
-        }
+        PickerSheet(Res.string.settings_language, Language.entries, language, { stringResource(it.label) }, { choosing = false }, onLanguage)
     }
     if (picking) {
-        Sheet(onDismiss = { picking = false }) {
-            Text(stringResource(Res.string.settings_auto_delete), style = MaterialTheme.typography.titleMedium)
-            Spacer(Modifier.size(16.dp))
-            SegmentedPicker(AutoDelete.entries, autoDelete, { stringResource(it.label) }) {
-                picking = false
-                onAutoDelete(it)
-            }
-        }
+        PickerSheet(Res.string.settings_auto_delete, AutoDelete.entries, autoDelete, { stringResource(it.label) }, { picking = false }, onAutoDelete)
     }
     if (confirming) {
+        PanicConfirm({ confirming = false }) {
+            confirming = false
+            onPanicWipe()
+        }
+    }
+}
+
+/** A sheet with one choice to make, as Appearance. Choosing closes it. */
+@Composable
+private fun <T> PickerSheet(title: StringResource, options: List<T>, selected: T, label: @Composable (T) -> String, onDismiss: () -> Unit, onPick: (T) -> Unit) {
+    Sheet(onDismiss) {
+        Text(stringResource(title), style = MaterialTheme.typography.titleMedium)
+        Spacer(Modifier.size(16.dp))
+        SegmentedPicker(options, selected, label) {
+            onDismiss()
+            onPick(it)
+        }
+    }
+}
+
+/**
+ * Asks before Panic Wipe. iOS: an action sheet at the bottom, the red action over Cancel; Android: a
+ * dialog with Cancel and the red action.
+ */
+@Composable
+private fun PanicConfirm(onCancel: () -> Unit, onErase: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    if (!isIos) {
         AlertDialog(
-            onDismissRequest = { confirming = false },
-            icon = { Icon(Icons.Outlined.Delete, contentDescription = null, tint = Danger) },
-            title = { Text(stringResource(Res.string.panic_confirm_title)) },
-            text = { Text(stringResource(Res.string.panic_confirm_body)) },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        confirming = false
-                        onPanicWipe()
-                    },
-                    colors = ButtonDefaults.buttonColors(containerColor = Danger, contentColor = Color.White),
-                ) { Text(stringResource(Res.string.panic_confirm_erase)) }
-            },
-            dismissButton = {
-                OutlinedButton(onClick = { confirming = false }) { Text(stringResource(Res.string.panic_confirm_cancel)) }
-            },
+            onDismissRequest = onCancel,
+            icon = { NeelIcon(Res.drawable.ic_wipe, Danger) },
+            title = { Text(stringResource(Res.string.panic_confirm_title), style = MaterialTheme.typography.headlineSmall) },
+            text = { Text(stringResource(Res.string.panic_confirm_body), style = MaterialTheme.typography.bodyMedium) },
+            containerColor = colors.surfaceContainerHigh,
+            confirmButton = { TextButton(onErase) { Text(stringResource(Res.string.panic_confirm_erase), color = Danger) } },
+            dismissButton = { TextButton(onCancel) { Text(stringResource(Res.string.panic_confirm_cancel), color = colors.primary) } },
         )
+        return
+    }
+    Dialog(onCancel, DialogProperties(usePlatformDefaultWidth = false)) {
+        Column(Modifier.fillMaxSize().clickable(onClick = onCancel).navigationBarsPadding().padding(8.dp), verticalArrangement = Arrangement.Bottom) {
+            val card = Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(colors.surfaceContainerHigh)
+            Column(card) {
+                Column(Modifier.fillMaxWidth().padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text(stringResource(Res.string.panic_confirm_title), style = MaterialTheme.typography.titleSmall, color = colors.onSurfaceVariant)
+                    Spacer(Modifier.height(4.dp))
+                    Text(stringResource(Res.string.panic_confirm_body), style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant, textAlign = TextAlign.Center)
+                }
+                HorizontalDivider(thickness = 0.5.dp, color = colors.outlineVariant)
+                SheetButton(stringResource(Res.string.panic_confirm_erase), Danger, FontWeight.Normal, onErase)
+            }
+            Spacer(Modifier.height(8.dp))
+            Box(card) { SheetButton(stringResource(Res.string.panic_confirm_cancel), colors.primary, FontWeight.SemiBold, onCancel) }
+        }
     }
 }
 
 @Composable
-private fun SectionTitle(title: StringResource) {
-    Text(
-        stringResource(title).uppercase(),
-        Modifier.padding(start = 16.dp, top = 16.dp, bottom = 4.dp),
-        style = MaterialTheme.typography.labelMedium,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-    )
+private fun SheetButton(text: String, color: Color, weight: FontWeight, onClick: () -> Unit) {
+    Box(Modifier.fillMaxWidth().height(57.dp).clickable(onClick = onClick), contentAlignment = Alignment.Center) {
+        Text(text, style = MaterialTheme.typography.bodyLarge.copy(fontSize = 20.sp), fontWeight = weight, color = color)
+    }
 }
 
-/** A Settings row: icon, title and an optional line under it, then a [value] and a chevron, or [trailing]. */
+/**
+ * A Settings row. iOS: a coloured [tile] icon, the title and the [value] at the end with a chevron;
+ * Android: a plain icon and the value under the title.
+ */
 @Composable
-internal fun SettingRow(
-    icon: @Composable () -> Unit,
-    title: String,
-    body: String? = null,
-    value: String? = null,
-    trailing: (@Composable () -> Unit)? = null,
-    onClick: () -> Unit,
-) {
-    Row(
-        Modifier.fillMaxWidth().heightIn(min = 64.dp).clickable(onClick = onClick).padding(horizontal = 16.dp, vertical = 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
+private fun SettingRow(icon: DrawableResource, tile: Color, title: String, value: String?, first: Boolean = true, last: Boolean = true, onClick: () -> Unit) {
+    ListRow(
+        title,
+        subtitle = if (isIos) null else value,
+        first = first,
+        last = last,
+        onClick = onClick,
+        lead = { LeadIcon(icon, if (isIos) tile else null) },
     ) {
-        Box(Modifier.size(24.dp), contentAlignment = Alignment.Center) {
-            CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onSurfaceVariant) { icon() }
-        }
-        Spacer(Modifier.width(16.dp))
-        Column(Modifier.weight(1f)) {
-            Text(title, style = MaterialTheme.typography.bodyLarge)
-            if (body != null) Text(body, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
-        if (trailing != null) {
-            trailing()
-        } else {
-            if (value != null) {
-                Text(value, Modifier.padding(start = 8.dp), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-            Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+        if (isIos) {
+            if (value != null) Text(value, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+            Chevron()
         }
     }
 }
@@ -249,15 +238,14 @@ private fun NicknameSheet(nickname: String, onDismiss: () -> Unit, onSave: (Stri
         newNickname(text, nickname)?.let(onSave) ?: onDismiss()
     }
     Sheet(onDismiss) {
-        OutlinedTextField(
-            value = text,
-            onValueChange = { if (fitsNickname(it)) text = it },
-            label = { Text(stringResource(Res.string.settings_nickname)) },
-            supportingText = { Text(stringResource(Res.string.settings_nickname_hint)) },
-            singleLine = true,
-            keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, imeAction = ImeAction.Done),
-            keyboardActions = KeyboardActions(onDone = { save() }),
-            modifier = Modifier.fillMaxWidth(),
+        Text(stringResource(Res.string.settings_nickname), style = MaterialTheme.typography.titleMedium)
+        Spacer(Modifier.size(12.dp))
+        TextRow(text, { if (fitsNickname(it)) text = it }, stringResource(Res.string.settings_nickname), ::save, Modifier, MaterialTheme.colorScheme.surfaceContainerHigh)
+        Text(
+            stringResource(Res.string.settings_nickname_hint),
+            Modifier.padding(top = 8.dp),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         Spacer(Modifier.size(16.dp))
         PrimaryButton(stringResource(Res.string.settings_save), ::save)

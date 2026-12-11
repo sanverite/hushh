@@ -334,7 +334,7 @@ class MeshCore(
 
     private fun receive(linkId: String, packet: Packet) {
         val sender = PeerId(packet.senderId)
-        if (sender == ownId) return
+        if (sender == ownId) return receiveOwnPost(packet)
         if (packet.type !in BITCHAT_TYPES) return
         // A reply to our sync request may be hours old, but never from the future.
         val solicited = packet.isRsr && packet.ttl == 0 && syncAskedAt[linkId]?.let { now - it <= SYNC_REPLY_WITHIN } == true
@@ -395,6 +395,20 @@ class MeshCore(
             if (packet.version >= 2) peers[sender]?.spokeV2At = now
         }
         scheduleRelay(id, linkId, packet)
+    }
+
+    /**
+     * Our own Nearby post coming back in a catch-up reply, as after a restart, when Nearby, kept only
+     * in memory, has lost it: shown again, and kept to be served on. Only if this phone signed it.
+     */
+    private fun receiveOwnPost(packet: Packet) {
+        if (packet.type != Packet.TYPE_MESSAGE || !packet.isBroadcast() || !packet.isRsr) return
+        val id = packet.id().toHex()
+        val me = self() ?: return
+        if (id in seen || !hasValidSignature(packet, me.signingPublicKey)) return
+        seen.add(id, now)
+        catchUp.add(packet, now)
+        events(MeshEvent.PacketReceived(packet))
     }
 
     /**

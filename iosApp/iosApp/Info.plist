@@ -22,10 +22,10 @@
 	<string>0.1.0</string>
 	<key>CFBundleVersion</key>
 	<string>1</string>
-	<key>NSCameraUsageDescription</key>
-	<string>Neel uses the camera only to scan a friend's code when you verify them.</string>
 	<key>NSBluetoothAlwaysUsageDescription</key>
 	<string>Neel passes messages phone to phone over Bluetooth, with no internet.</string>
+	<key>NSCameraUsageDescription</key>
+	<string>Neel uses the camera only to scan a friend's code when you verify them.</string>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>

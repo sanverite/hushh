@@ -25,7 +25,7 @@ Neel is a free, open-source chat app for Android and iPhone that works with no i
 
 | Nearby | Direct Message | People | Panic Wipe |
 |---|---|---|---|
-| <img src="design/exports/android/dark/02b%20Nearby%20%E2%80%94%20active%20feed.png" width="200"> | <img src="design/exports/android/dark/04a%20Message%20%E2%80%94%20conversation.png" width="200"> | <img src="design/exports/android/dark/03b%20People%20%E2%80%94%20populated.png" width="200"> | <img src="design/exports/android/dark/07a%20Panic%20Wipe%20%E2%80%94%20holding%20logo.png" width="200"> |
+| <img src="design/exports/android-native/dark/02b%20Nearby%20%E2%80%94%20active%20feed.png" width="200"> | <img src="design/exports/android-native/dark/04a%20Message%20%E2%80%94%20conversation.png" width="200"> | <img src="design/exports/android-native/dark/03b%20People%20%E2%80%94%20populated.png" width="200"> | <img src="design/exports/android-native/dark/07a%20Panic%20Wipe%20%E2%80%94%20holding%20logo.png" width="200"> |
 
 All screens, in dark and light for both platforms, are in [`design/exports/`](design/exports). The source file is `design/neel.figcraft`.
 

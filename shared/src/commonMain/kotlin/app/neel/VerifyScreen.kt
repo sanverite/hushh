@@ -45,6 +45,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import neel.shared.generated.resources.ic_shield
+import neel.shared.generated.resources.ic_warning
 import neel.shared.generated.resources.Res
 import neel.shared.generated.resources.verify_back
 import neel.shared.generated.resources.verify_checking
@@ -95,25 +98,34 @@ fun VerifyScreen(
     onScanned: (String) -> Unit,
     onTryAgain: () -> Unit,
     onBack: () -> Unit,
+    holding: Boolean,
     logo: @Composable () -> Unit,
 ) {
-    Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).statusBarsPadding().padding(horizontal = 16.dp)) {
-        Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, stringResource(Res.string.verify_back)) }
-            Text(stringResource(Res.string.verify_title), style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
-            logo()
+    Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).statusBarsPadding()) {
+        // The hold message covers the bar but not the logo: the logo must stay the same one under the
+        // finger, or the hold would lose its lift.
+        Box {
+            BackBar(stringResource(Res.string.verify_title), onBack) { logo() }
+            if (holding) {
+                HoldMessage(
+                    Modifier.matchParentSize().padding(end = 60.dp).background(MaterialTheme.colorScheme.background).padding(start = 16.dp),
+                )
+            }
         }
-        SegmentedPicker(
-            listOf(false, true),
-            scanning,
-            { stringResource(if (it) Res.string.verify_tab_scan else Res.string.verify_tab_my_code) },
-            onSelect = onTab,
-        )
-        Spacer(Modifier.height(24.dp))
-        when {
-            !scanning -> MyCode(code, nickname, shortCode)
-            result == null -> Scan(scanQr, onScanned)
-            else -> Result(result, onTryAgain, onBack)
+        Column(Modifier.weight(1f).padding(horizontal = 16.dp)) {
+            Spacer(Modifier.height(8.dp))
+            SegmentedPicker(
+                listOf(false, true),
+                scanning,
+                { stringResource(if (it) Res.string.verify_tab_scan else Res.string.verify_tab_my_code) },
+                onSelect = onTab,
+            )
+            Spacer(Modifier.height(24.dp))
+            when {
+                !scanning -> MyCode(code, nickname, shortCode)
+                result == null -> Scan(scanQr, onScanned)
+                else -> Result(result, onTryAgain, onBack)
+            }
         }
     }
 }
@@ -125,16 +137,13 @@ private fun MyCode(code: String?, nickname: String, shortCode: String) {
         if (code != null) QrCode(code, Modifier.fillMaxWidth(0.7f))
         Spacer(Modifier.height(20.dp))
         Text(nickname, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
-        Spacer(Modifier.height(10.dp))
-        Surface(shape = RoundedCornerShape(8.dp), color = MaterialTheme.colorScheme.surfaceContainerHigh) {
-            Text(
-                shortCode,
-                Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                fontFamily = FontFamily.Monospace,
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
+        Spacer(Modifier.height(4.dp))
+        Text(
+            shortCode,
+            style = MaterialTheme.typography.bodyLarge,
+            letterSpacing = 2.sp,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
         Spacer(Modifier.height(16.dp))
         Text(
             stringResource(Res.string.verify_my_code_hint),
@@ -206,12 +215,12 @@ private fun Result(result: VerifyResult, onTryAgain: () -> Unit, onDone: () -> U
                     Text(stringResource(Res.string.verify_checking), style = MaterialTheme.typography.bodyLarge)
                 }
                 is VerifyResult.Verified -> Outcome(
-                    { Shield(48.dp, MaterialTheme.colorScheme.primary) }, MaterialTheme.colorScheme.primaryContainer,
+                    { NeelIcon(Res.drawable.ic_shield, MaterialTheme.colorScheme.primary, 48.dp) }, MaterialTheme.colorScheme.secondaryContainer,
                     stringResource(Res.string.verify_success_title, result.nickname),
                     stringResource(Res.string.verify_success_body, result.nickname),
                 )
                 VerifyResult.NoMatch, VerifyResult.ClockWrong -> Outcome(
-                    { Icon(Icons.Outlined.Warning, null, Modifier.size(48.dp), tint = Danger) }, Danger.copy(alpha = 0.16f),
+                    { NeelIcon(Res.drawable.ic_warning, Danger, 48.dp) }, MaterialTheme.colorScheme.errorContainer,
                     stringResource(if (result == VerifyResult.NoMatch) Res.string.verify_failure_title else Res.string.verify_clock_title),
                     stringResource(if (result == VerifyResult.NoMatch) Res.string.verify_failure_body else Res.string.verify_clock_body),
                 )
@@ -233,33 +242,9 @@ private fun Result(result: VerifyResult, onTryAgain: () -> Unit, onDone: () -> U
 private fun Outcome(icon: @Composable () -> Unit, circle: Color, title: String, body: String) {
     Surface(Modifier.size(112.dp), shape = CircleShape, color = circle) { Box(contentAlignment = Alignment.Center) { icon() } }
     Spacer(Modifier.height(24.dp))
-    Text(title, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
+    Text(title, style = MaterialTheme.typography.headlineSmall, textAlign = TextAlign.Center)
     Spacer(Modifier.height(12.dp))
     Text(body, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
-}
-
-/** The Verified badge: a shield with a tick. */
-@Composable
-fun Shield(size: Dp, color: Color, modifier: Modifier = Modifier) {
-    Canvas(modifier.size(size)) {
-        val w = this.size.width
-        val h = this.size.height
-        val stroke = Stroke(w * 0.08f, cap = StrokeCap.Round, join = StrokeJoin.Round)
-        val shield = Path().apply {
-            moveTo(w * 0.5f, h * 0.08f)
-            lineTo(w * 0.85f, h * 0.22f)
-            cubicTo(w * 0.85f, h * 0.55f, w * 0.72f, h * 0.8f, w * 0.5f, h * 0.92f)
-            cubicTo(w * 0.28f, h * 0.8f, w * 0.15f, h * 0.55f, w * 0.15f, h * 0.22f)
-            close()
-        }
-        drawPath(shield, color, style = stroke)
-        val tick = Path().apply {
-            moveTo(w * 0.35f, h * 0.5f)
-            lineTo(w * 0.46f, h * 0.61f)
-            lineTo(w * 0.66f, h * 0.4f)
-        }
-        drawPath(tick, color, style = stroke)
-    }
 }
 
 /** The fingerprint's first 8 bytes, as "3F9A 12C0 77E1 B04D", for reading aloud. */

@@ -11,7 +11,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.ui.graphics.Color
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -27,6 +29,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import app.neel.identity.Fingerprint
 import app.neel.messaging.Person
+import neel.shared.generated.resources.ic_people
+import neel.shared.generated.resources.ic_plus
 import neel.shared.generated.resources.Res
 import neel.shared.generated.resources.group_new
 import neel.shared.generated.resources.groups_section
@@ -56,81 +60,73 @@ fun PeopleScreen(
     onFavourite: (Person, Boolean) -> Unit,
 ) {
     if (people.isEmpty() && groups.isEmpty()) {
-        EmptyState(Res.string.people_empty_title, Res.string.people_empty_body)
+        EmptyState(Res.string.people_empty_title, Res.string.people_empty_body, icon = Res.drawable.ic_people)
         return
     }
     val (reachable, away) = people.partition { it.reachable }
     // Over everyone listed, away too, so two people sharing a Nickname are never drawn alike.
     val shared = people.groupBy { it.nickname }.filterValues { it.size > 1 }.keys
-    LazyColumn {
-        item { Section(Res.string.groups_section, groups.size) }
-        items(groups, key = { "group-" + it.id }) { GroupItem(it, onOpenGroup) }
-        item { NewGroupItem(onNewGroup) }
-        if (reachable.isNotEmpty()) {
-            item { Section(Res.string.people_section_nearby, reachable.size) }
-            items(reachable, key = { it.fingerprint.hex }) { Person(it, it.nickname in shared, it.fingerprint in unread, onOpen, onFavourite) }
-        }
-        if (away.isNotEmpty()) {
-            item { Section(Res.string.people_section_away, away.size) }
-            items(away, key = { it.fingerprint.hex }) { Person(it, it.nickname in shared, it.fingerprint in unread, onOpen, onFavourite) }
+    LazyColumn(contentPadding = PaddingValues(bottom = 24.dp)) {
+        item { SectionHeader(stringResource(Res.string.groups_section, groups.size), first = true) }
+        itemsIndexed(groups, key = { _, it -> "group-" + it.id }) { i, row -> GroupItem(row, first = i == 0, onOpenGroup) }
+        item { NewGroupItem(first = groups.isEmpty(), onNewGroup) }
+        for ((title, list) in listOf(Res.string.people_section_nearby to reachable, Res.string.people_section_away to away)) {
+            if (list.isEmpty()) continue
+            item { SectionHeader(stringResource(title, list.size)) }
+            itemsIndexed(list, key = { _, it -> it.fingerprint.hex }) { i, person ->
+                Person(person, person.nickname in shared, person.fingerprint in unread, i == 0, i == list.lastIndex, onOpen, onFavourite)
+            }
         }
     }
 }
 
 @Composable
-private fun GroupItem(row: GroupRow, onOpen: (GroupRow) -> Unit) {
-    Row(Modifier.fillMaxWidth().clickable { onOpen(row) }.padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-        GroupIcon(MaterialTheme.colorScheme.surfaceContainerHigh)
-        Spacer(Modifier.width(14.dp))
-        Column(Modifier.weight(1f)) {
-            Text(row.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-            Text(
-                row.detail,
-                style = MaterialTheme.typography.bodySmall,
-                color = if (row.invite) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
+private fun GroupItem(row: GroupRow, first: Boolean, onOpen: (GroupRow) -> Unit) {
+    ListRow(
+        row.name,
+        subtitle = row.detail,
+        subtitleColor = if (row.invite) MaterialTheme.colorScheme.primary else Color.Unspecified,
+        first = first,
+        last = false,
+        onClick = { onOpen(row) },
+        lead = { GroupIcon() },
+    ) {
         if (row.dot) UnreadDot()
+        Chevron()
     }
 }
 
 @Composable
-private fun UnreadDot() = Box(Modifier.size(10.dp).background(MaterialTheme.colorScheme.primary, CircleShape))
-
-@Composable
-private fun NewGroupItem(onNewGroup: () -> Unit) {
-    Row(Modifier.fillMaxWidth().clickable(onClick = onNewGroup).padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-        GroupIcon(MaterialTheme.colorScheme.secondaryContainer)
-        Spacer(Modifier.width(14.dp))
-        Text(stringResource(Res.string.group_new), style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary)
-    }
-}
-
-@Composable
-private fun GroupIcon(color: androidx.compose.ui.graphics.Color) {
-    Surface(Modifier.size(44.dp), shape = CircleShape, color = color) {
-        Box(contentAlignment = Alignment.Center) { Text("👥", style = MaterialTheme.typography.titleMedium) }
-    }
-}
-
-@Composable
-private fun Section(title: StringResource, count: Int) {
-    Text(
-        stringResource(title, count).uppercase(),
-        Modifier.padding(start = 16.dp, top = 8.dp, bottom = 8.dp),
-        style = MaterialTheme.typography.labelMedium,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
+private fun NewGroupItem(first: Boolean, onNewGroup: () -> Unit) {
+    ListRow(
+        stringResource(Res.string.group_new),
+        first = first,
+        titleColor = MaterialTheme.colorScheme.primary,
+        onClick = onNewGroup,
+        lead = { Box(Modifier.size(40.dp), contentAlignment = Alignment.Center) { NeelIcon(Res.drawable.ic_plus, MaterialTheme.colorScheme.primary) } },
     )
 }
 
 @Composable
-private fun Person(person: Person, showTag: Boolean, unread: Boolean, onOpen: (Person) -> Unit, onFavourite: (Person, Boolean) -> Unit) {
-    PersonRow(
-        person,
-        stringResource(if (person.reachable) Res.string.people_status_nearby else Res.string.people_status_away),
-        Modifier.clickable { onOpen(person) },
-        showTag = showTag,
-        dot = true,
+private fun GroupIcon() {
+    Box(Modifier.size(40.dp).background(MaterialTheme.colorScheme.secondaryContainer, CircleShape), contentAlignment = Alignment.Center) {
+        NeelIcon(Res.drawable.ic_people, MaterialTheme.colorScheme.primary, 22.dp)
+    }
+}
+
+/** Someone away is drawn faded. */
+@Composable
+private fun Person(person: Person, showTag: Boolean, unread: Boolean, first: Boolean, last: Boolean, onOpen: (Person) -> Unit, onFavourite: (Person, Boolean) -> Unit) {
+    ListRow(
+        person.nickname,
+        Modifier.alpha(if (person.reachable) 1f else 0.55f),
+        subtitle = stringResource(if (person.reachable) Res.string.people_status_nearby else Res.string.people_status_away),
+        first = first,
+        last = last,
+        tag = if (showTag) person.tag else null,
+        verified = person.verified,
+        onClick = { onOpen(person) },
+        lead = { Avatar(person.nickname) },
     ) {
         if (unread) UnreadDot()
         FavouriteStar(person.favourite) { onFavourite(person, it) }

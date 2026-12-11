@@ -1,5 +1,4 @@
 <resources>
-    <string name="app_logo_letter">n</string>
     <string name="app_name">Neel</string>
     <string name="first_welcome">Chat with people around you — no internet needed.</string>
     <string name="first_nickname">Your nickname</string>
@@ -22,6 +21,7 @@
     <string name="tab_settings">Settings</string>
     <string name="nearby_searching_title">Looking for people nearby…</string>
     <string name="nearby_searching_body">Messages travel phone to phone. The more people open Neel, the further they reach.</string>
+    <string name="nearby_not_saved">Nearby posts aren't saved on your phone. They show again when people are nearby.</string>
     <string name="nearby_status_searching">Looking for phones nearby…</string>
     <string name="nearby_status_catching_up">Connected · catching up on missed posts…</string>
     <string name="nearby_quiet_title">No posts yet</string>
@@ -29,6 +29,7 @@
     <string name="people_empty_title">No one nearby yet</string>
     <string name="people_empty_body">People show up here when their phone is in range. Star someone to keep them here when they leave.</string>
     <string name="nearby_count">%1$d nearby</string>
+    <string name="nearby_looking">Looking…</string>
     <string name="nearby_composer_hint">Message everyone nearby…</string>
     <string name="nearby_send">Send</string>
     <string name="nearby_bytes_left">%1$d left</string>
@@ -41,6 +42,7 @@
     <string name="banner_direct">New message from %1$s</string>
     <string name="banner_group">New message in %1$s</string>
     <string name="banner_invite">Invite to %1$s</string>
+    <string name="banner_now">now</string>
     <string name="nearby_message_privately">Message privately</string>
     <string name="nearby_block">Block</string>
     <string name="thread_more">More</string>
@@ -96,10 +98,11 @@
     <string name="group_name_label">Group name</string>
     <string name="group_pick">Pick 2 or more people</string>
     <string name="group_pick_count">%1$d of 64</string>
-    <string name="group_create">Create Group</string>
+    <string name="group_need_more">A Group needs at least 2 other people. Until more are in People, send a private message instead.</string>
+    <string name="group_pick_one_more">Pick 1 more person to create the Group.</string>
+    <string name="group_create">Create</string>
     <string name="thread_outbox_full">Too many unsent messages</string>
     <string name="settings_nickname">Nickname</string>
-    <string name="settings_nickname_body">Shown to others</string>
     <string name="settings_section_you">You</string>
     <string name="settings_section_app">App</string>
     <string name="settings_save">Save</string>
@@ -114,12 +117,13 @@
     <string name="settings_nickname_hint">Shown next to your messages. Not unique, and anyone can pick the same.</string>
     <string name="settings_panic_wipe">Panic Wipe</string>
     <string name="settings_panic_wipe_body">Erases all messages, your identity, favourites and settings. Cannot be undone.</string>
-    <string name="settings_panic_wipe_tip">Tip: hold the logo for 2 seconds to Panic Wipe from anywhere.</string>
+    <string name="settings_panic_wipe_tip">Tip: hold the logo for 2 seconds to Panic Wipe from the main screens.</string>
     <string name="panic_confirm_title">Erase everything?</string>
     <string name="panic_confirm_body">All messages, your identity, favourites and settings will be deleted from this phone. This cannot be undone.</string>
     <string name="panic_confirm_erase">Erase everything</string>
     <string name="panic_confirm_cancel">Cancel</string>
-    <string name="panic_hold_hint">Keep holding to erase everything. Let go to cancel.</string>
+    <string name="panic_hold_title">Keep holding to erase</string>
+    <string name="panic_hold_body">Everything on this phone · let go to cancel</string>
     <string name="panic_erasing_title">Erasing…</string>
     <string name="panic_erasing_body">Messages, identity, favourites and settings are being deleted.</string>
     <string name="settings_verify">Verify a person</string>
