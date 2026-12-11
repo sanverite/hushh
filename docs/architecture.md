@@ -338,6 +338,7 @@ The Mesh never acknowledges or retries per hop: bitchat relays would not send th
 - **Answering:** the Peer sends back what the filter lacks, as TTL 0 replies flagged so they are not relayed. A phone answers only the signed Peer bound to that Link, at most 8 times per 30 s.
 - **Accepting old replies:** a reply older than the ± 120 s clock window is accepted only from a Link we asked in the last 30 s, and never from the future.
 - **Own announce:** each announce this phone sends is kept in its catch-up store too, as bitchat does, so a phone that asks before hearing it live can still check its posts.
+- **Own posts after a restart:** Nearby is in memory only, so our own posts come back only in a neighbour's catch-up reply. One signed by this phone is shown as ours, under our current Nickname, and kept to serve on (#113).
 - **Posts before their author's announce:** a caught-up Nearby post whose author is still unknown is held for up to 30 s (at most 200) and shown once their announce arrives, live or caught up.
 
 **Where Neel differs from current bitchat iOS** (checked at 5f88c6c, 2026-12-10, #88). These are deliberate, and neither breaks either side's decoding or signature checks:
