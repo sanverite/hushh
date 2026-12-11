@@ -362,9 +362,12 @@ class MeshCore(
         }
         seen.add(id, now)
         if (verified) catchUp.add(packet, now)
-        // Any packet from a Peer shows a route to it works (bitchat's route confirmation).
-        routedSendsAwaitingReply.remove(sender)
-        if (packet.version >= 2) peers[sender]?.spokeV2At = now
+        // Any live packet from a Peer shows a route to it works (bitchat's route confirmation); a
+        // catch-up reply may be hours old.
+        if (!packet.isRsr) {
+            routedSendsAwaitingReply.remove(sender)
+            if (packet.version >= 2) peers[sender]?.spokeV2At = now
+        }
         scheduleRelay(id, linkId, packet)
     }
 
@@ -401,7 +404,10 @@ class MeshCore(
     private fun askForMissedBroadcasts() {
         val from = ownId ?: return
         if (linkPeers.isEmpty()) return
-        val request = SyncRequest.of(catchUp.fresh(now).map { it.id to it.packet.timestamp }).encode()
+        // Announces count as newest, so a full filter still lists them: they skip its cursor, and an
+        // hours-old one left out would be sent back every round.
+        val held = catchUp.fresh(now).map { it.id to if (it.packet.type == Packet.TYPE_ANNOUNCE) now else it.packet.timestamp }
+        val request = SyncRequest.of(held).encode()
         for (link in sendingLinks(except = null)) {
             val peer = linkPeers[link] ?: continue
             val packet = signed(Packet(Packet.TYPE_REQUEST_SYNC, from.toBytes(), now, request, ttl = 0, recipientId = peer.toBytes()))
@@ -481,10 +487,15 @@ class MeshCore(
         val pinned = peers[peerId]?.signingKey ?: pinnedSigningKey(announcement.noisePublicKey)
         if (pinned != null && !pinned.contentEquals(announcement.signingPublicKey)) return false
         if (!hasValidSignature(packet, announcement.signingPublicKey)) return false
+        // A catch-up reply may carry the announce of a Peer who left hours ago: heard when it was sent,
+        // and ignored if we have heard from them since, so it can't bring back an old Nickname.
+        val previous = peers[peerId]
+        if (packet.isRsr && previous != null && previous.lastHeard >= packet.timestamp) return true
+        val heard = if (packet.isRsr) minOf(packet.timestamp, now) else now
         peers[peerId] = PeerEntry(
-            announcement.signingPublicKey, announcement.nickname, lastHeard = now,
+            announcement.signingPublicKey, announcement.nickname, lastHeard = heard,
             neighbours = announcement.neighbours.toSet() - peerId,
-            spokeV2At = if (announcement.hasCapabilities) now else peers[peerId]?.spokeV2At,
+            spokeV2At = if (announcement.hasCapabilities) heard else previous?.spokeV2At,
         )
         if (packet.ttl >= Packet.TTL) linkPeers[linkId] = peerId
         events(MeshEvent.PeerAnnounced(peerId, announcement.nickname, announcement.noisePublicKey, announcement.signingPublicKey))

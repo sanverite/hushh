@@ -22,6 +22,36 @@ class MeshCatchUpTest {
     }
 
     @Test
+    fun aLateJoinerGetsPostsFromAPeerWhoLeftLongAgoWithoutSeeingThemNearby() = withSodium {
+        // 0 posts to 1 and leaves; minutes later 2 joins 1.
+        val mesh = TestMesh(3, listOf(0 to 1))
+        mesh.phones[0].post("Water at the east gate")
+        mesh.settle(5_000)
+        mesh.disconnect(0, 1)
+        mesh.settle(5 * 60_000)
+        mesh.connect(1, 2)
+        mesh.settle(30_000)
+        val late = mesh.phones[2]
+        assertEquals(listOf("Water at the east gate"), late.state.nearby.map { it.text })
+        assertEquals(mesh.phones[0].nickname, late.state.nearby.single().nickname)
+        // Their announce came from the store: they are not counted as reachable.
+        assertTrue(late.state.peers.none { it.id == mesh.phones[0].self.peerId })
+    }
+
+    @Test
+    fun aCaughtUpAnnounceOlderThanWhatWeHeardIsIgnored() = withSodium {
+        val phone = PhoneOnLinks(links = listOf("a"))
+        phone.announce(asha, link = "a")
+        phone.tick(phone.now + 15_000)
+        val old = Announcement("old name", asha.noisePublicKey, asha.signingPublicKey, emptyList(), hasCapabilities = true)
+        val reply = Packet(Packet.TYPE_ANNOUNCE, asha.peerId.toBytes(), phone.now - 3_600_000, old.encode()!!, ttl = 0, isRsr = true)
+        phone.receive(reply.signedBy(asha), link = "a")
+        val announced = phone.events.filterIsInstance<MeshEvent.PeerAnnounced>()
+        assertEquals(listOf("peer"), announced.map { it.nickname })
+        assertTrue(phone.events.none { it is MeshEvent.PeerGone }, "still reachable")
+    }
+
+    @Test
     fun onlyBroadcastPostsGroupMessagesAndAnnouncesAreKeptAndRepliesAreTtl0Replies() = withSodium {
         val phone = PhoneOnLinks(links = listOf("a", "x"))
         phone.announce(asha, link = "a")
@@ -57,7 +87,7 @@ class MeshCatchUpTest {
         phone.tick(phone.now + 6 * 60 * 60 * 1000L - 1_000)
         phone.broadcast(Packet.TYPE_MESSAGE, "new")
         phone.tick(phone.now + 2_000)
-        assertEquals(listOf("new"), phone.syncReplies(have = emptyList()).map { it.payload.decodeToString() })
+        assertEquals(listOf("new"), phone.syncReplies(have = emptyList()).filter { it.type == Packet.TYPE_MESSAGE }.map { it.payload.decodeToString() })
     }
 
     @Test

@@ -3,7 +3,8 @@ package app.hushh.mesh
 /**
  * The broadcasts a phone keeps so neighbours that missed them can catch up (bitchat iOS
  * `GossipSyncManager`): Nearby posts and Group messages for 6 h, at most 1,000 and 8 MiB, oldest
- * dropped first; and the latest announce of each Peer. Memory only: nothing here reaches storage.
+ * dropped first; and the latest announce of each Peer, for 60 s or as long as their posts are kept,
+ * so a late joiner learns the key that verifies them (#84). Memory only: nothing here reaches storage.
  */
 internal class CatchUpStore {
     /** Posts and Group messages by packet ID. */
@@ -31,16 +32,17 @@ internal class CatchUpStore {
         }
     }
 
-    /** Announces heard in the last 60 s, then posts and Group messages, all within their age. */
+    /** Announces, then posts and Group messages, all within their age. */
     fun fresh(now: Long): List<Stored> {
         prune(now)
         return announces.values + messages.values
     }
 
     private fun prune(now: Long) {
-        announces.values.removeAll { now - it.packet.timestamp > ANNOUNCE_MAX_AGE }
         for (expired in messages.values.filter { now - it.packet.timestamp > MESSAGE_MAX_AGE }) remove(expired)
         while (messages.size > MAX_MESSAGES || messageBytes > MAX_BYTES) remove(messages.values.minBy { it.packet.timestamp })
+        val posting = messages.values.mapTo(mutableSetOf()) { PeerId(it.packet.senderId) }
+        announces.entries.removeAll { (sender, stored) -> now - stored.packet.timestamp > ANNOUNCE_MAX_AGE && sender !in posting }
     }
 
     private fun remove(stored: Stored) {
