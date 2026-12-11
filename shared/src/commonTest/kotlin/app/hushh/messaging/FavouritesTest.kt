@@ -56,6 +56,21 @@ class FavouritesTest {
     }
 
     @Test
+    fun someoneBlockedIsNotKeptForTheirConversationUnlessStarred() = withSodium {
+        val mesh = mesh()
+        val (asha, bilal) = mesh.phones
+        bilal.messaging.sendDirect(asha.fingerprint, "hi")
+        mesh.settle(15_000)
+        asha.messaging.setBlocked(bilal.fingerprint, true)
+        mesh.disconnect(0, 1)
+        mesh.settle(61_000)
+        assertTrue(asha.state.people.none { it.fingerprint == bilal.fingerprint })
+        assertFalse(asha.state.anyUnread)
+        asha.messaging.setFavourite(bilal.fingerprint, true)
+        assertTrue(asha.state.people.any { it.fingerprint == bilal.fingerprint })
+    }
+
+    @Test
     fun aStarredPersonStaysInFavouritesAfterTheyLeaveAndAfterARestartShownAway() = withSodium {
         val mesh = mesh()
         val asha = mesh.phones[0]

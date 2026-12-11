@@ -60,7 +60,8 @@ fun PeopleScreen(
         return
     }
     val (reachable, away) = people.partition { it.reachable }
-    val shared = reachable.groupBy { it.nickname }.filterValues { it.size > 1 }.keys
+    // Over everyone listed, away too, so two people sharing a Nickname are never drawn alike.
+    val shared = people.groupBy { it.nickname }.filterValues { it.size > 1 }.keys
     LazyColumn {
         item { Section(Res.string.groups_section, groups.size) }
         items(groups, key = { "group-" + it.id }) { GroupItem(it, onOpenGroup) }
@@ -71,7 +72,7 @@ fun PeopleScreen(
         }
         if (away.isNotEmpty()) {
             item { Section(Res.string.people_section_away, away.size) }
-            items(away, key = { it.fingerprint.hex }) { Person(it, false, it.fingerprint in unread, onOpen, onFavourite) }
+            items(away, key = { it.fingerprint.hex }) { Person(it, it.nickname in shared, it.fingerprint in unread, onOpen, onFavourite) }
         }
     }
 }

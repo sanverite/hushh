@@ -462,6 +462,7 @@ class Messaging(
         keepIdentity(fingerprint)
         store?.put(BLOCKS, json.encodeToString(ListSerializer(String.serializer()), blocks.map { it.hex }).encodeToByteArray())
         _state.update { it.copy(blocked = blocks.toSet()) }
+        refreshPeople()
     }
 
     /** A Favourite, a blocked person or one with a conversation is kept in the store; anyone else only in memory. */
@@ -472,12 +473,13 @@ class Messaging(
     fun isBlocked(fingerprint: Fingerprint) = fingerprint in blocks
 
     /**
-     * Rebuilds People: everyone reachable now, then, away, Favourites and anyone with a Direct Message
-     * conversation, so every conversation has a row to open it (#103). Also after a scan changed Verified.
+     * Rebuilds People: everyone reachable now, then, away, Favourites and anyone not blocked with a
+     * Direct Message conversation, so every conversation has a row to open it (#103). Also after a scan
+     * changed Verified.
      */
     fun refreshPeople() {
         val reachable = _state.value.peers.mapNotNull { identity.fingerprintOf(it.id)?.let(::person) }
-        val away = (favourites.keys + conversations.keys).filter { kept -> reachable.none { it.fingerprint == kept } }.map(::person).sortedBy { it.nickname }
+        val away = (favourites.keys + (conversations.keys - blocks)).filter { kept -> reachable.none { it.fingerprint == kept } }.map(::person).sortedBy { it.nickname }
         _state.update { it.copy(people = reachable + away) }
     }
 
