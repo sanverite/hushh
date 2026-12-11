@@ -9,7 +9,7 @@ import kotlin.test.assertTrue
 
 /**
  * Bytes produced by bitchat iOS's own encoder (BinaryProtocol.swift and AnnouncementPacket at
- * permissionlesstech/bitchat 04995f6), compiled and run with the fixed inputs below.
+ * permissionlesstech/bitchat 5f88c6c), compiled and run with the fixed inputs below.
  * Regenerate with tools/bitchat-golden/generate.sh. Signatures come from CryptoKit, which
  * randomises Ed25519 signatures, so we verify them rather than reproduce them.
  */
@@ -34,10 +34,10 @@ class BitchatGoldenBytesTest {
                 "032003a107bff3ce10be1d70dd18e74bc09967e4d6309ba50d5f1ddc8664125531b8050100",
             payload.toHex(),
         )
-        val wire = "0101070000019aa4b64500020057a0289810032eb417010e71756965742d6f747465722d34320220358072d6365880d1aeea329adf9121383851ed21a28e3b75e965d0d2cd166254032003a107bff3ce10be1d70dd18e74bc09967e4d6309ba50d5f1ddc8664125531b805010083fe332fbe80a1065448ad4c3dccb8d578e45aa0f4d7a80b24a5de17f34d8eeab1fc05f97d27befc185bec84493aaf846cf3e2df822e9fc9445d107f8e9dd50c"
+        val wire = "0101070000019aa4b64500020057a0289810032eb417010e71756965742d6f747465722d34320220358072d6365880d1aeea329adf9121383851ed21a28e3b75e965d0d2cd166254032003a107bff3ce10be1d70dd18e74bc09967e4d6309ba50d5f1ddc8664125531b8050100b78728e3c819d7abb3318ff51084906c5b760c2c26178f23eea500a5aecfc0ae44d368835f76710b5fbf1a8b9d4ec0dc894519c034fa4078fdd70a746f8f6105"
         assertWireMatches(
             Packet(Packet.TYPE_ANNOUNCE, peerId, timestamp, payload),
-            signature = "83fe332fbe80a1065448ad4c3dccb8d578e45aa0f4d7a80b24a5de17f34d8eeab1fc05f97d27befc185bec84493aaf846cf3e2df822e9fc9445d107f8e9dd50c",
+            signature = "b78728e3c819d7abb3318ff51084906c5b760c2c26178f23eea500a5aecfc0ae44d368835f76710b5fbf1a8b9d4ec0dc894519c034fa4078fdd70a746f8f6105",
             wire = wire,
         )
         val decoded = assertNotNull(Announcement.decode(Packet.decode(hex(wire))!!.payload))
@@ -62,26 +62,26 @@ class BitchatGoldenBytesTest {
     fun nearbyMessageMatchesBitchat() = withSodium {
         assertWireMatches(
             Packet(Packet.TYPE_MESSAGE, peerId, timestamp + 1, "hello nearby 👋".encodeToByteArray()),
-            signature = "41df2a373ded20de858eea3bc62fb16c4ae6d22072c8812368aec350d9863e16dd40b6e0b101f7aa4ce54ab4faaed78e74a36fc1bc17c23468ca498ca99f3f0a",
-            wire = "0102070000019aa4b64501020011a0289810032eb41768656c6c6f206e656172627920f09f918b41df2a373ded20de858eea3bc62fb16c4ae6d22072c8812368aec350d9863e16dd40b6e0b101f7aa4ce54ab4faaed78e74a36fc1bc17c23468ca498ca99f3f0a",
+            signature = "c8b7656ff98e7ace1eb907b5b5701432c4c8d8f214275bd37795ecbee852f8832010b9235c595ce7bbc8d508e610292bad41e77766f1ae68dcbab725f0942001",
+            wire = "0102070000019aa4b64501020011a0289810032eb41768656c6c6f206e656172627920f09f918bc8b7656ff98e7ace1eb907b5b5701432c4c8d8f214275bd37795ecbee852f8832010b9235c595ce7bbc8d508e610292bad41e77766f1ae68dcbab725f0942001",
         )
     }
 
     @Test
     fun compressedMessageMatchesBitchat() = withSodium {
         val text = "Nearby is public. ".repeat(20)
-        val wire = "0102070000019aa4b6450206001ba0289810032eb4170168f34b4d2c4aaa54c82c5628284dcac94cd653f01b15a1810800c937ee6fb4ee68997a3ef4de6561625e39ae3f70a9a736600f39357b0e9dc3331dcde3d95fae8a1cf5b041a0b8f351790c0bd7c7aa575e3c1e38ed65168a7902"
+        val wire = "0102070000019aa4b6450206001ba0289810032eb4170168f34b4d2c4aaa54c82c5628284dcac94cd653f01b15a18108006a20267a057dc0acd51f5668b5e2500ecd848e193ea65bdf44055860e57ae223099102e88879cd5c8de06ed5910de90e1efffff79cd978bbdcc35d4e0de21a0b"
         assertEquals(text, Packet.decode(hex(wire))!!.payload.decodeToString())
         assertWireMatches(
             Packet(Packet.TYPE_MESSAGE, peerId, timestamp + 2, text.encodeToByteArray()),
-            signature = "c937ee6fb4ee68997a3ef4de6561625e39ae3f70a9a736600f39357b0e9dc3331dcde3d95fae8a1cf5b041a0b8f351790c0bd7c7aa575e3c1e38ed65168a7902",
+            signature = "6a20267a057dc0acd51f5668b5e2500ecd848e193ea65bdf44055860e57ae223099102e88879cd5c8de06ed5910de90e1efffff79cd978bbdcc35d4e0de21a0b",
             wire = wire,
         )
     }
 
     @Test
     fun v2PacketWithRecipientAndRouteMatchesBitchat() = withSodium {
-        val wire = "0202030000019aa4b645030b00000005a0289810032eb41701020304050607080109090909090909097632206869ac759ab3e6b7b47aa1afc2e3b9d603c914c6ae878c6c3d5cea5f766e61ecc1a7d273bc0ace3300da595c9a5a163ba194e4d97fde09d6d57a3f9564308368c007"
+        val wire = "0202030000019aa4b645030b00000005a0289810032eb4170102030405060708010909090909090909763220686969a3fbacfe7684d784d7377347b705b9906fc5253a16ca15f688c30b100e2e37472a18078e7ca33f471a516bb1fd78517df3cfd9156a44e041b15de1e13f6a07"
         val decoded = Packet.decode(hex(wire))!!
         assertEquals(2, decoded.version)
         assertEquals(3, decoded.ttl)
@@ -92,14 +92,14 @@ class BitchatGoldenBytesTest {
                 Packet.TYPE_MESSAGE, peerId, timestamp + 3, "v2 hi".encodeToByteArray(), ttl = 3, version = 2,
                 recipientId = hex("0102030405060708"), route = listOf(hex("0909090909090909")),
             ),
-            signature = "ac759ab3e6b7b47aa1afc2e3b9d603c914c6ae878c6c3d5cea5f766e61ecc1a7d273bc0ace3300da595c9a5a163ba194e4d97fde09d6d57a3f9564308368c007",
+            signature = "69a3fbacfe7684d784d7377347b705b9906fc5253a16ca15f688c30b100e2e37472a18078e7ca33f471a516bb1fd78517df3cfd9156a44e041b15de1e13f6a07",
             wire = wire,
         )
     }
 
     @Test
     fun paddedPacketMatchesBitchat() = withSodium {
-        val signature = "317e95b9bb161d84c267ab96fea9cc6a60de858da72c1401dd74f3481f9285747b604e528752e03a61eea012fa1d08efc95eeb256240c9b530a213e8672a9d0a"
+        val signature = "7b2a760c6fbc5ee669fb8abaa5afef2d30dd0acf861a2e01e6f2993b00f2b528d69797ea265b1721c3b5979ddd3b8d3bd9f6bbdc7c40105d169c39d576ec9008"
         val wire = "0102070000019aa4b64504020006a0289810032eb417706164206d65" + signature + "a4".repeat(0xa4)
         assertWireMatches(
             Packet(Packet.TYPE_MESSAGE, peerId, timestamp + 4, "pad me".encodeToByteArray()),

@@ -3,7 +3,7 @@
 # shared/src/commonTest/.../BitchatGoldenBytesTest.kt. Needs macOS with Xcode.
 # Usage: tools/bitchat-golden/generate.sh [bitchat commit] [bitchat commit for Groups]
 set -eu
-COMMIT=${1:-04995f6}
+COMMIT=${1:-5f88c6c}
 HERE=$(cd "$(dirname "$0")" && pwd)
 WORK=$(mktemp -d)
 trap 'rm -rf "$WORK"' EXIT
@@ -13,15 +13,14 @@ git -C "$WORK/bitchat" checkout -q "$COMMIT" -- localPackages/BitFoundation/Sour
   bitchat/Sync/GCSFilter.swift bitchat/Sync/SyncTypeFlags.swift bitchat/Models/RequestSyncPacket.swift \
   bitchat/Services/BLE/BLEOutboundFragmentPlanner.swift bitchat/Services/VerificationService.swift bitchat/Models/NoisePayload.swift
 
-# Private Groups with v2 (co-admin) signatures arrived after $COMMIT.
-GROUPS_COMMIT=${2:-6ef4a26}
+GROUPS_COMMIT=${2:-$COMMIT}
 git -C "$WORK/bitchat" checkout -q "$GROUPS_COMMIT" -- bitchat/Services/Groups/GroupProtocol.swift \
   bitchat/Services/Groups/GroupCrypto.swift bitchat/Services/Groups/GroupModels.swift
 
 SRC="$WORK/bitchat/localPackages/BitFoundation/Sources/BitFoundation"
 mkdir "$WORK/build"
-for f in BinaryProtocol BitchatPacket CompressionUtil MessagePadding MessageType Constants \
-         PacketPayloadLimits FileTransferLimits PeerCapabilities BinaryEncodingUtils Data+Hex Data+SHA256 String+Ext; do
+for f in BinaryProtocol BitchatPacket CompressionUtil MessagePadding MessageType \
+         PacketPayloadLimits FileTransferLimits PeerCapabilities TLVCoding Data+Hex Data+SHA256 String+Ext; do
   grep -v "import BitLogger" "$SRC/$f.swift" | sed "s/^private import/import/" > "$WORK/build/$f.swift"
 done
 # Only AnnouncementPacket and PrivateMessagePacket from Packets.swift; the rest needs the whole app.

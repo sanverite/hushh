@@ -10,4 +10,4 @@ We write our own code under our own name, but speak bitchat's BLE wire protocol 
 ## Consequences
 
 - bitchat has no version handshake. Features are gated by the packet version byte and a capability bitmask in announcements, so compatibility means matching a specific subset of message types, not "the whole protocol".
-- bitchat drops packets of message types it does not know instead of relaying them (verified against bitchat iOS 180d429, 2026-12-03, and still so at 1c782c1, 2026-12-08; older releases such as 04995f6 relayed them). A hushh-only message type therefore stops at the first bitchat Peer, so new features use bitchat's existing types wherever one fits.
+- bitchat drops packets of message types it does not know instead of relaying them (verified against bitchat iOS 180d429, 2026-12-03, and still so at 1c782c1, 2026-12-08, and 5f88c6c, 2026-12-10; older releases such as 04995f6 relayed them). A hushh-only message type therefore stops at the first bitchat Peer, so new features use bitchat's existing types wherever one fits.
