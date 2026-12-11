@@ -140,7 +140,8 @@ class Messaging(
                 Packet.TYPE_GROUP_MESSAGE -> receiveGroup(event.packet)
                 else -> receive(event.packet)
             }
-            is MeshEvent.PeerAnnounced -> {}
+            // Also a Peer who left, whose announce came with their caught-up posts (#84).
+            is MeshEvent.PeerAnnounced -> nicknames[event.peerId] = event.nickname
         }
     }
 
