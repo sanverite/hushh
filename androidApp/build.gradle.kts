@@ -4,11 +4,11 @@ plugins {
 }
 
 android {
-    namespace = "app.hushh"
+    namespace = "app.neel"
     compileSdk = 37
 
     defaultConfig {
-        applicationId = "app.hushh"
+        applicationId = "in.swsn.neel"
         minSdk = 26
         targetSdk = 36
         versionCode = 1
