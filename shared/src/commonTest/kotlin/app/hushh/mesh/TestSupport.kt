@@ -5,6 +5,7 @@ import app.hushh.identity.Fingerprint
 import app.hushh.identity.IdentityCore
 import app.hushh.identity.IdentityEvent
 import app.hushh.identity.Me
+import app.hushh.messaging.Chat
 import app.hushh.messaging.Messaging
 import app.hushh.store.SealedStore
 import com.ionspin.kotlin.crypto.LibsodiumInitializer
@@ -76,10 +77,13 @@ class TestPhone(
         pinnedSigningKey = identityCore::pinnedSigningKey,
     )
 
-    /** How many times Messaging asked for the "New message" notification. */
-    var newMessages = 0
+    /** The chats Messaging asked the "New message" notification for, in order. */
+    val notified = mutableListOf<Chat>()
 
-    val messaging: Messaging = Messaging(core, identityCore, newMessage = { newMessages++ })
+    /** How many times Messaging asked for the "New message" notification. */
+    val newMessages get() = notified.size
+
+    val messaging: Messaging = Messaging(core, identityCore, newMessage = { notified += it })
 
     init {
         if (!locked) unlock()

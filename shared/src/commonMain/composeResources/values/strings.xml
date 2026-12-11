@@ -31,6 +31,10 @@
     <string name="nearby_notice">Nearby is public. Anyone around can read it, and your posts can be linked to you.</string>
     <string name="nearby_notice_got_it">Got it</string>
     <string name="notification_new_message">New message</string>
+    <!-- The in-app banner (#101): who or which Group, never the text. -->
+    <string name="banner_direct">New message from %1$s</string>
+    <string name="banner_group">New message in %1$s</string>
+    <string name="banner_invite">Invite to %1$s</string>
     <string name="nearby_message_privately">Message privately</string>
     <string name="nearby_block">Block</string>
     <string name="thread_more">More</string>

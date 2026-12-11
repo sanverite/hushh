@@ -3,6 +3,7 @@ package app.hushh
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.key
 import app.hushh.messaging.Appearance
+import app.hushh.messaging.Chat
 import app.hushh.messaging.Language
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
@@ -78,6 +79,12 @@ import androidx.lifecycle.compose.currentStateAsState
 import app.hushh.messaging.MessagingState
 import app.hushh.mesh.toHex
 import kotlinx.coroutines.delay
+import androidx.compose.ui.zIndex
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
+import hushh.shared.generated.resources.banner_direct
+import hushh.shared.generated.resources.banner_group
+import hushh.shared.generated.resources.banner_invite
 import kotlin.time.Clock
 import hushh.shared.generated.resources.Res
 import hushh.shared.generated.resources.app_logo_letter
@@ -178,7 +185,7 @@ fun App(
         Appearance.Light -> false
         Appearance.Dark -> true
     }
-    Localized(state?.language ?: Language.System) { MaterialTheme(colorScheme = if (dark) DarkColors else LightColors) {
+    Localized(state?.language ?: Language.System) { MaterialTheme(colorScheme = if (dark) DarkColors else LightColors) { Box(Modifier.fillMaxSize()) {
         // The radio starts once first launch is done: on iOS, starting it is what asks for Bluetooth.
         LaunchedEffect(core, state?.started) { if (state?.started == true && startRadio != null) core?.startRadio(startRadio) }
         // Notifies only in the background, and opening the app clears it.
@@ -197,10 +204,6 @@ fun App(
                 relay?.stop()
             }
         }
-        LaunchedEffect(core, foreground, newMessageText) {
-            core?.newMessage = { if (!foreground) notifications?.show(newMessageText) }
-            core?.messagesExpired = { notifications?.clear() }
-        }
         val scope = rememberCoroutineScope()
         // The Nickname shown in Settings and on first launch. A change is saved at once and sent in the next announce.
         val me = core?.me?.collectAsState()?.value
@@ -215,6 +218,26 @@ fun App(
         var group by rememberSaveable { mutableStateOf<String?>(null) }
         var groupInfo by rememberSaveable { mutableStateOf(false) }
         var picking by rememberSaveable { mutableStateOf<Picking?>(null) }
+        // Whether [chat] is on screen: its thread, or its Group or invite, with nothing over it.
+        fun showing(chat: Chat) = !verifying && picking == null && !groupInfo && when (chat) {
+            is Chat.Direct -> group == null && thread == chat.with.hex
+            is Chat.Group -> group == chat.id
+            is Chat.Invite -> group == chat.id
+        }
+        // In the background a new message shows the notification; in the foreground the banner,
+        // unless its chat is on screen. The banner goes after 4 s, or once its chat is opened.
+        var banner by remember { mutableStateOf<Chat?>(null) }
+        LaunchedEffect(core, foreground, newMessageText) {
+            core?.newMessage = { chat ->
+                if (!foreground) notifications?.show(newMessageText) else scope.launch { if (!showing(chat)) banner = chat }
+            }
+            core?.messagesExpired = { notifications?.clear() }
+        }
+        LaunchedEffect(banner) {
+            delay(BANNER_MILLIS)
+            banner = null
+        }
+        LaunchedEffect(banner, thread, group, verifying, picking, groupInfo) { if (banner?.let(::showing) == true) banner = null }
         // This phone's code, made again every minute so it is always well inside bitchat's ± 5 min.
         val code by produceState<String?>(null, core, me) {
             while (true) {
@@ -236,6 +259,7 @@ fun App(
                     group = null
                     groupInfo = false
                     picking = null
+                    banner = null
                 }
                 // Like a fresh install: first launch, with a new Identity. Started here, not from a change
                 // of erasing, which can go back to false before any frame notices it.
@@ -243,6 +267,36 @@ fun App(
                 erasing = false
             }
             Unit
+        }
+        // Over every screen, below its top bar so the Panic logo and back buttons stay free. Names who
+        // it is from or the Group, never the text.
+        val shown = banner
+        val bannerText = when (shown) {
+            is Chat.Direct -> state?.conversations?.get(shown.with)?.nickname?.let { stringResource(Res.string.banner_direct, it) }
+            is Chat.Group -> state?.groups?.find { it.id.toHex() == shown.id }?.name?.let { stringResource(Res.string.banner_group, it) }
+            is Chat.Invite -> state?.invites?.find { it.groupId.toHex() == shown.id }?.name?.let { stringResource(Res.string.banner_invite, it) }
+            null -> null
+        }
+        if (shown != null && bannerText != null) {
+            MessageBanner(
+                bannerText,
+                onOpen = {
+                    verifying = false
+                    picking = null
+                    groupInfo = false
+                    when (shown) {
+                        is Chat.Direct -> {
+                            group = null
+                            thread = shown.with.hex
+                        }
+                        is Chat.Group -> group = shown.id
+                        is Chat.Invite -> group = shown.id
+                    }
+                    banner = null
+                },
+                onDismiss = { banner = null },
+                modifier = Modifier.zIndex(1f).align(Alignment.TopCenter).statusBarsPadding().padding(start = 12.dp, end = 12.dp, top = TOP_BAR_HEIGHT),
+            )
         }
         if (erasing) {
             ErasingScreen()
@@ -390,7 +444,7 @@ fun App(
         }
         Scaffold(
             topBar = { TopBar(tab, state?.peerCount ?: 0, holding, { holding = it }, wipe) },
-            bottomBar = { BottomBar(tab) { tab = it } },
+            bottomBar = { BottomBar(tab, peopleDot = state?.anyUnread == true) { tab = it } },
         ) { padding ->
             Box(Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding).imePadding()) {
                 if (running != null && me != null && state != null) {
@@ -412,6 +466,7 @@ fun App(
                         Tab.People -> PeopleScreen(
                             groupRows(state),
                             state.people,
+                            state.unreadDirect,
                             onOpenGroup = { group = it.id },
                             onNewGroup = { picking = Picking.New },
                             onOpen = { thread = it.fingerprint.hex },
@@ -432,7 +487,7 @@ fun App(
                 if (holding) HoldHint(Modifier.align(Alignment.TopCenter))
             }
         }
-    } }
+    } } }
 }
 
 private enum class Picking { New, Add }
@@ -577,22 +632,31 @@ internal fun PanicLogo(holding: Boolean, onHoldingChange: (Boolean) -> Unit, onW
 
 private const val HOLD_MILLIS = 2_000
 
+/** How long the new-message banner stays. */
+private const val BANNER_MILLIS = 4_000L
+
+/** Every top bar's height: the 44 dp logo or back button and its padding. */
+private val TOP_BAR_HEIGHT = 64.dp
+
 @Composable
-private fun BottomBar(selected: Tab, onSelect: (Tab) -> Unit) {
+private fun BottomBar(selected: Tab, peopleDot: Boolean, onSelect: (Tab) -> Unit) {
     NavigationBar {
         Tab.entries.forEach { tab ->
             NavigationBarItem(
                 selected = tab == selected,
                 onClick = { onSelect(tab) },
                 icon = {
-                    Icon(
-                        when (tab) {
-                            Tab.Nearby -> Icons.Outlined.Home
-                            Tab.People -> Icons.Outlined.Person
-                            Tab.Settings -> Icons.Outlined.Settings
-                        },
-                        contentDescription = null,
-                    )
+                    // A dot, no count (FR-11), while anything in People is unread.
+                    BadgedBox(badge = { if (tab == Tab.People && peopleDot) Badge() }) {
+                        Icon(
+                            when (tab) {
+                                Tab.Nearby -> Icons.Outlined.Home
+                                Tab.People -> Icons.Outlined.Person
+                                Tab.Settings -> Icons.Outlined.Settings
+                            },
+                            contentDescription = null,
+                        )
+                    }
                 },
                 label = { Text(stringResource(tab.label)) },
             )
