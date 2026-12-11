@@ -7,7 +7,7 @@ date: 2026-12-05
 
 The Identity's private keys, every Group key and every stored message are encrypted under one random 32-byte data key, and only the platform keystore holds that key: the iOS Keychain directly, or an Android Keystore key that wraps it. The keys themselves cannot live inside platform hardware, because Android 8's Keystore has no Ed25519 or X25519 and the Secure Enclave holds only P-256. Panic Wipe deletes the data key before anything else, which makes every file unreadable at once, so the UI can return to first launch without waiting for files to be deleted.
 
-**Requirements**: NFR-1, NFR-7, FR-10, FR-13, FR-1, NFR-6 (docs/architecture.md)
+**Requirements**: NFR-1 (privacy and security), NFR-7 (Panic Wipe speed), FR-10 (Panic Wipe), FR-13 (background relaying), FR-1 (first-launch Identity), NFR-6 (low-end phones) (see [architecture.md](../architecture.md#requirements))
 
 ## Considered Options
 

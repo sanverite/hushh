@@ -7,7 +7,7 @@ date: 2026-12-05
 
 Everything Neel keeps (≈ 3.5 MB at most) lives in a handful of files, one per conversation or Group plus a few for the Identity, people and settings. Each file is sealed whole with XChaCha20-Poly1305 under the data key (ADR-0006) and replaced atomically by write-then-rename. The whole store is loaded into memory at launch. bitchat iOS stores its Groups and history the same way, as sealed files.
 
-**Requirements**: NFR-1, NFR-7, NFR-6, FR-9, FR-10 (docs/architecture.md)
+**Requirements**: NFR-1 (privacy and security), NFR-7 (Panic Wipe speed), NFR-6 (low-end phones), FR-9 (auto-delete), FR-10 (Panic Wipe) (see [architecture.md](../architecture.md#requirements))
 
 ## Considered Options
 

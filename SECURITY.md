@@ -23,7 +23,7 @@ We'll reply in the advisory thread, work with you on a fix, and credit you in th
 
 ## What's in scope
 
-- **Encryption:** breaking the confidentiality or integrity of Direct Messages.
+- **Encryption:** breaking the confidentiality or integrity of Direct Messages or Groups.
 - **Impersonation:** pretending to be another Identity, or bypassing QR verification.
 - **Linkability:** linking a person's Identity, Nickname or messages beyond what the documented design already exposes. The design exposes a stable Identity in Bluetooth announcements and signed messages in the public Nearby room.
 - **Panic Wipe:** the wipe leaving recoverable messages, keys or settings behind.
