@@ -15,4 +15,4 @@ No maintained Noise library runs on both iOS and Android. We therefore use libso
 - **Each platform's native crypto (CryptoKit, Tink or BouncyCastle)**: rejected; two implementations of every call and of Noise, two places to drift from bitchat.
 - **A Noise library**: rejected; noise-java is Java-only and nothing maintained covers iOS.
 
-The Kotlin binding is `ionspin/kotlin-multiplatform-libsodium` (0.9.6 in the repo). It calls itself experimental and releases rarely; if it stalls, we replace it with our own thin binding to the dozen libsodium functions hushh uses, without changing this decision.
+The Kotlin binding is `ionspin/kotlin-multiplatform-libsodium` (0.9.6 in the repo). It calls itself experimental and releases rarely; if it stalls, we replace it with our own thin binding to the dozen libsodium functions Neel uses, without changing this decision.

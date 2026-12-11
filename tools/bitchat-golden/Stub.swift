@@ -23,5 +23,5 @@ protocol Transport: AnyObject {
 }
 enum NoisePayloadType: UInt8 { case verifyChallenge = 0x10, verifyResponse = 0x11
   static func decoded(rawValue: UInt8) -> NoisePayloadType? { Self(rawValue: rawValue) } }
-// The media marker check PrivateMessagePacket makes; hushh sends no media markers.
+// The media marker check PrivateMessagePacket makes; Neel sends no media markers.
 enum EncryptedRemoteMedia { static func parseMarker(from content: String) -> String? { nil } }

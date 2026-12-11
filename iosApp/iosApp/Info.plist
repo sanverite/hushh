@@ -7,7 +7,7 @@
 	<key>CFBundleDevelopmentRegion</key>
 	<string>$(DEVELOPMENT_LANGUAGE)</string>
 	<key>CFBundleDisplayName</key>
-	<string>hushh</string>
+	<string>Neel</string>
 	<key>CFBundleExecutable</key>
 	<string>$(EXECUTABLE_NAME)</string>
 	<key>CFBundleIdentifier</key>
@@ -23,9 +23,9 @@
 	<key>CFBundleVersion</key>
 	<string>1</string>
 	<key>NSCameraUsageDescription</key>
-	<string>hushh uses the camera only to scan a friend's code when you verify them.</string>
+	<string>Neel uses the camera only to scan a friend's code when you verify them.</string>
 	<key>NSBluetoothAlwaysUsageDescription</key>
-	<string>hushh passes messages phone to phone over Bluetooth, with no internet.</string>
+	<string>Neel passes messages phone to phone over Bluetooth, with no internet.</string>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>

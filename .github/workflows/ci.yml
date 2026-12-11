@@ -24,7 +24,7 @@ jobs:
         run: ./gradlew :shared:allTests :androidApp:assembleDebug
       - uses: actions/upload-artifact@v4
         with:
-          name: hushh-debug-apk
+          name: neel-debug-apk
           path: androidApp/build/outputs/apk/debug/*.apk
 
   ios:

@@ -8,7 +8,7 @@ plugins {
 
 kotlin {
     android {
-        namespace = "app.hushh.shared"
+        namespace = "app.neel.shared"
         compileSdk = 37
         minSdk = 26
         androidResources { enable = true }
@@ -23,7 +23,7 @@ kotlin {
         it.binaries.framework {
             baseName = "Shared"
             isStatic = true
-            binaryOption("bundleId", "app.hushh.shared")
+            binaryOption("bundleId", "app.neel.shared")
         }
     }
 

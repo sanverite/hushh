@@ -1,12 +1,10 @@
-# hushh
+# Neel
 
 **Chat with people around you — no internet needed.**
 
-hushh is a free, open-source chat app for Android and iPhone that works with no internet, SIM, account or phone number. Phones running it connect over Bluetooth and relay each other's messages, so a message can hop from phone to phone across a crowd. It is built first for internet shutdowns, protests and big crowds.
+Neel is a free, open-source chat app for Android and iPhone that works with no internet, SIM, account or phone number. Phones running it connect over Bluetooth and relay each other's messages, so a message can hop from phone to phone across a crowd. It is built first for internet shutdowns, protests and big crowds.
 
 > **Status: pre-alpha.** Every feature below is built: the Bluetooth mesh and its Android and iOS adapters, identity and verification, the sealed store and Panic Wipe, Nearby, Direct Messages and Groups, and every screen. It passes its automated tests on Android and the iOS simulator, but it has had little testing on real phones and none in a real crowd. There is no release yet. Nothing here is ready to rely on for your safety.
-
-"hushh" is a code name; the app will get a different public name before its first release.
 
 ## What it does
 
@@ -21,7 +19,7 @@ hushh is a free, open-source chat app for Android and iPhone that works with no 
 - **English and Hindi**: switch the language in Settings.
 - **Dark or light**: dark by default; choose light, or follow the phone, in Settings.
 - **Relays in the background on Android**: an ongoing notification shows while it relays, with a Stop button; turn it off in Settings. iPhones relay less in the background, as iOS allows.
-- **Works with bitchat**: hushh speaks the same Bluetooth protocol as [bitchat](https://github.com/permissionlesstech/bitchat), so the two apps can chat and relay for each other. hushh is an independent project with its own code and is not affiliated with bitchat.
+- **Works with bitchat**: Neel speaks the same Bluetooth protocol as [bitchat](https://github.com/permissionlesstech/bitchat), so the two apps can chat and relay for each other. Neel is an independent project with its own code and is not affiliated with bitchat.
 
 ## Screens
 
@@ -29,7 +27,7 @@ hushh is a free, open-source chat app for Android and iPhone that works with no 
 |---|---|---|---|
 | <img src="design/exports/android/dark/02b%20Nearby%20%E2%80%94%20active%20feed.png" width="200"> | <img src="design/exports/android/dark/04a%20Message%20%E2%80%94%20conversation.png" width="200"> | <img src="design/exports/android/dark/03b%20People%20%E2%80%94%20populated.png" width="200"> | <img src="design/exports/android/dark/07a%20Panic%20Wipe%20%E2%80%94%20holding%20logo.png" width="200"> |
 
-All screens, in dark and light for both platforms, are in [`design/exports/`](design/exports). The source file is `design/hushh.figcraft`.
+All screens, in dark and light for both platforms, are in [`design/exports/`](design/exports). The source file is `design/neel.figcraft`.
 
 ## How it's built
 
@@ -72,7 +70,7 @@ The shared tests run on the JVM (Android host tests) and on the iOS simulator. C
 ## Project docs
 
 - **Architecture:** [`docs/architecture.md`](docs/architecture.md): requirements, components, data model, failure modes and testing strategy.
-- **Specs and tickets:** one spec issue per area, [Mesh #32](https://github.com/sanverite/hushh/issues/32), [Identity #33](https://github.com/sanverite/hushh/issues/33), [Storage #34](https://github.com/sanverite/hushh/issues/34), [Messaging #35](https://github.com/sanverite/hushh/issues/35) and [App shell #36](https://github.com/sanverite/hushh/issues/36), each broken into build tickets as its sub-issues.
+- **Specs and tickets:** one spec issue per area, [Mesh #32](https://github.com/sanverite/neel/issues/32), [Identity #33](https://github.com/sanverite/neel/issues/33), [Storage #34](https://github.com/sanverite/neel/issues/34), [Messaging #35](https://github.com/sanverite/neel/issues/35) and [App shell #36](https://github.com/sanverite/neel/issues/36), each broken into build tickets as its sub-issues.
 - **Vocabulary:** [`GLOSSARY.md`](GLOSSARY.md).
 - **Decisions:** [`docs/adr/`](docs/adr), recorded as Architecture Decision Records; smaller, easy-to-reverse choices are in [`docs/stack.md`](docs/stack.md).
 - **Screen design brief:** [`design/BRIEF.md`](design/BRIEF.md).

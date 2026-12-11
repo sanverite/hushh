@@ -1,11 +1,11 @@
-# Design brief: "hushh" — offline mesh chat app (iOS + Android)
+# Design brief: "Neel" — offline mesh chat app (iOS + Android)
 
 The UI is shared between iOS and Android (Compose Multiplatform, ADR-0003), so this is **one design** with a short list of platform differences. Terms follow `GLOSSARY.md`.
 
 ## What the app is
 An offline chat app for phones. Phones running it connect to nearby phones over Bluetooth and relay messages for each other. No internet, SIM, account or phone number is needed. Private chats are end-to-end encrypted. It is built first for internet shutdowns, protests and big crowds in India.
 
-"hushh" is a placeholder name. Use it in the logo spot, but keep the branding neutral and easy to replace.
+The app is called "Neel" (it was "hushh" until #107). Use it in the logo spot, and keep the branding neutral.
 
 ## Who uses it and in what situation
 - Ordinary people (students, protesters, families at festivals), many on cheap Android phones, some on iPhones.
@@ -54,7 +54,7 @@ Draw every screen at **Android 360×800** and **iPhone 390×844**, in **dark and
   - **One-time notice** (bottom sheet): "Nearby is public. Anyone around can read it, and your posts can be linked to you." with a "Got it" button.
   - **Long-press on a message:** a menu with "Message privately", "Add to Favourites" and "Block".
   - **Warning banner:** "Your phone can't be discovered by others, but you can still reach them" (some cheap Android phones).
-  - **iPhone-only hint banner:** "Keep hushh open in crowds — iPhones relay less in the background".
+  - **iPhone-only hint banner:** "Keep Neel open in crowds — iPhones relay less in the background".
   - **Near the length limit:** a message is at most 255 bytes (about 255 English or 85 Hindi characters). The composer grows with the text and shows what's left, e.g. "12 left", in the warning colour.
 
 ### 3. People
@@ -99,8 +99,8 @@ Draw every screen at **Android 360×800** and **iPhone 390×844**, in **dark and
 - After the wipe, the app looks exactly like a fresh first launch (reuse screen 1).
 
 ### 8. System surfaces
-- **Direct Message notification:** it shows only "hushh — New message", with no sender and no text.
-- **Android ongoing notification:** "hushh is relaying messages nearby", with a "Stop" action.
+- **Direct Message notification:** it shows only "Neel — New message", with no sender and no text.
+- **Android ongoing notification:** "Neel is relaying messages nearby", with a "Stop" action.
 
 ## Platform differences (keep minimal)
 - **Android:** Material 3 feel, a system back gesture, and a foreground-service notification.
