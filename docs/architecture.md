@@ -1,17 +1,55 @@
 # Architecture
 
+How Neel works inside: what it must do, how its parts fit together, what it stores, how messages move between phones, and what happens when things go wrong.
+
 Neel was redesigned from requirements up (2026-12-04 to 2026-12-05). The product and the constraints below are fixed, and every stack choice is derived from the requirements. ADR-0003 (Kotlin Multiplatform) and ADR-0004 (libsodium with own Noise XX) were re-derived and reconfirmed on 2026-12-05.
 
+## How to read this
+
+The document is dense on purpose: every number and rule here is one the code follows. You don't need to read it top to bottom.
+
+- **New to Neel?** Read [Components](#components) and [Flows](#flows) first, then the part you're working on. The words in capitals (Peer, Link, Relay, Nearby, Direct Message) are defined in [GLOSSARY.md](../GLOSSARY.md).
+- **Each section starts with a short summary** in italics. The detail below it is for when you need it.
+- **IDs in brackets** say why a rule exists:
+  - **C-n** is a constraint (see [Constraints](#constraints)).
+  - **FR-n** is a functional requirement, what the app does (see [Functional](#functional)).
+  - **NFR-n** is a non-functional requirement, how well it does it (see [Non-functional](#non-functional)).
+  - **#n** is a GitHub issue, and **ADR-n** a decision record in [adr/](adr/).
+- **Book references** name the pattern a rule follows, by book and chapter:
+  - **DDIA**: *Designing Data-Intensive Applications* (Kleppmann). Chapter 7 is transactions, chapter 11 stream processing.
+  - **SRE**: *Site Reliability Engineering* (Google). Chapter 21 is handling overload.
+  - **RI**: *Release It!* (Nygard). Chapter 5 is stability patterns.
+  - **SDI1**: *System Design Interview*, volume 1 (Xu). Chapter 4 is rate limiting.
+  - **SAHP**: *Software Architecture: The Hard Parts*. Chapter 6 is splitting data ownership.
+
+**Contents**
+
+1. [Constraints](#constraints): the fixed starting points
+2. [Requirements](#requirements): what the app must do, and how well
+3. [Capacity estimates](#capacity-estimates): how much traffic each phone carries
+4. [Components](#components): the parts and how they talk
+5. [Flows](#flows): a Direct Message across the Mesh, and Panic Wipe
+6. [Data model](#data-model): what each part keeps, and where
+7. [Communication](#communication): how packets and messages move
+8. [Failure modes](#failure-modes): what happens when something is slow or down
+9. [Adapter boundaries](#adapter-boundaries): where each platform plugs in
+10. [Testing strategy](#testing-strategy): how each rule is checked
+11. [Decisions](#decisions): where the reasons are recorded
+
 ## Constraints
+
+*Four things that were decided before the design and that everything else must fit.*
 
 | ID | Constraint | Source | Reason |
 |---|---|---|---|
 | C-1 | Native mobile app, not a PWA | ADR-0001 | [ADR-0001](adr/0001-native-app-not-pwa.md): browsers cannot advertise or accept BLE connections |
 | C-2 | Own code, wire-compatible with bitchat (packet format, Noise_XX_25519_ChaChaPoly_SHA256, service UUIDs) | ADR-0002 | [ADR-0002](adr/0002-own-code-bitchat-wire-compatible.md): a Mesh is only useful with enough Peers, so Neel joins bitchat's from day one |
 | C-3 | Apache-2.0; may copy bitchat iOS (public domain), never bitchat-android (GPL-3.0) | LICENSE, CLAUDE.md | GPL code cannot be relicensed under Apache-2.0 |
-| C-4 | Product scope: Nearby, Direct Messages, Groups, People and Favourites, Verify by QR, Panic Wipe, auto-delete, English and Hindi, iOS and Android | GLOSSARY.md, design/BRIEF.md, design/exports/ | Settled product design; Groups added 2026-12-04 (screens not yet designed) |
+| C-4 | Product scope: Nearby, Direct Messages, Groups, People and Favourites, Verify by QR, Panic Wipe, auto-delete, English and Hindi, iOS and Android | GLOSSARY.md, design/BRIEF.md, design/exports/ | Settled product design; Groups added 2026-12-04, and their screens are now in design/exports/ |
 
 ## Requirements
+
+*What the app does (FR) and how well it must do it (NFR). Rules elsewhere in this document cite these IDs.*
 
 ### Functional
 
@@ -51,6 +89,8 @@ Ranked: when two conflict, the higher one wins. There is no server and no teleme
 
 ## Capacity estimates
 
+*Each phone's Bluetooth radio is the bottleneck. A normal crowd fits easily; a 1,000-person burst is at the edge, which is why the Mesh drops duplicates, sheds old packets and rate-limits senders.*
+
 There is no server, so the limit is the BLE radio of each phone. Nearby posts and Group messages are flooded: every Peer forwards each one once to each direct neighbour. Load per phone therefore grows with the size of the Mesh, not with a person's contacts.
 
 ```
@@ -86,6 +126,8 @@ Practical BLE throughput is roughly 5–20 KB/s per link. The normal case fits w
 
 ## Components
 
+*Three shared parts run together on one thread: the Mesh moves packets, Identity holds the keys and does all the crypto, and Messaging owns conversations. Anything that differs between iOS and Android plugs in through a small seam.*
+
 ```mermaid
 flowchart TB
     UI[UI: Compose Multiplatform] -->|state, actions| MSG
@@ -110,9 +152,14 @@ flowchart TB
     UI --> QR{{QR scanner seam}}
 ```
 
-Mesh, Identity and Messaging run on one core thread with no locks. Loading the store runs on a background thread and its result comes back to the core thread as an event; writes stay on the core thread, since each replaces one small file atomically and a failed write must be known at once (a Direct Message shows "Not sent"). Everything that differs per platform sits behind a seam with one adapter per OS.
+- **One thread, no locks:** Mesh, Identity and Messaging run on one core thread.
+- **Loading** the store runs on a background thread, and its result comes back to the core thread as an event.
+- **Writes** stay on the core thread: each replaces one small file atomically, and a failed write must be known at once (a Direct Message shows "Not sent").
+- **Platform seams:** everything that differs per platform sits behind a seam (the hexagons) with one adapter per OS.
 
 ## Flows
+
+*Two paths worth seeing end to end: how a Direct Message finds its way across phones, and what Panic Wipe does in what order.*
 
 ### Direct Message across the Mesh
 
@@ -125,7 +172,7 @@ sequenceDiagram
     M->>A: send to Peer B (opaque Noise bytes)
     alt B directly connected
         A->>B: on B's Link only
-    else route known (≤ 4 hops, edges < 60 s old)
+    else route known (up to 4 hops, edges under 60 s old)
         A->>R: source-routed packet
         R->>B: next hop, or flood if next hop gone
     else no route, or route failed in last 60 s
@@ -133,7 +180,7 @@ sequenceDiagram
         R->>B: flood (TTL-1)
     end
     B->>M: packet received
-    Note over M: no delivered receipt → outbox resends (Messaging, #26)
+    Note over M: no delivered receipt → outbox resends (Messaging, issue 26)
 ```
 
 ### Panic Wipe
@@ -145,10 +192,10 @@ sequenceDiagram
     participant K as Keystore
     participant F as Files
     U->>C: 2 s hold completes
-    C->>C: stop Mesh, drop Links; zero keys and clear all state in memory
+    C->>C: stop Mesh, drop Links, zero keys and clear all state in memory
     C->>K: delete data key and every app Keychain/Keystore item
     C->>U: cancel notifications, stop foreground service
-    U->>U: show first launch (target < 1 s from the hold)
+    U->>U: show first launch (target under 1 s from the hold)
     C->>F: delete every file, preference and cache (in background)
     F-->>C: done
     C->>C: only now may a new Identity be created
@@ -157,6 +204,8 @@ sequenceDiagram
 Once the data key is gone, every file is unreadable, so the UI does not wait for the files to be deleted (NFR-7, NFR-1). If the app is killed before deletion finishes, the next launch finds files but no data key and finishes the wipe silently (FR-10).
 
 ## Data model
+
+*The Mesh keeps everything in memory only, so nothing about who was nearby ever reaches the disk. Identity and Messaging keep a few small files, each sealed under one key that Panic Wipe deletes first.*
 
 ### Mesh
 
@@ -237,11 +286,19 @@ One store holds everything that survives a restart: the own Identity, Known Iden
 
 ## Communication
 
+*The Mesh moves packets best effort and never retries; Messaging's outbox is the one place that retries, end to end. Broadcasts are flooded with bitchat's damping and repaired by catch-up; Direct Messages take the shortest known route.*
+
 ### Mesh
 
-The Mesh is a best-effort, crypto-agnostic carrier. It owns Links, Relay, routing, fragments, the catch-up store and the Peer table. Identity (#25) gives it two functions, signing what this phone originates and verifying an Ed25519 signature, and keeps the private key; Noise handshakes and encrypted packets addressed to this phone pass through it as opaque bytes, so a Relay bug cannot touch keys (NFR-1, FR-5).
+The Mesh is a best-effort, crypto-agnostic carrier. It owns Links, Relay, routing, fragments, the catch-up store and the Peer table.
 
-Interface to the rest of the app: **send broadcast**, **send to Peer**, **packet received for this phone**, **Peer reachable / gone**, **Peer count**. Only what Messaging handles goes up as **packet received**: verified Nearby posts, Noise handshakes and encrypted packets addressed to this phone (including ones rebuilt from fragments), and Group messages from any sender, since bitchat broadcasts those unsigned and the sender's signature is inside the ciphertext. Sync requests, raw fragments and other bitchat-only types stay in the Mesh.
+- **No keys:** Identity (#25) gives it two functions, signing what this phone originates and verifying an Ed25519 signature, and keeps the private key. Noise handshakes and encrypted packets addressed to this phone pass through it as opaque bytes, so a Relay bug cannot touch keys (NFR-1, FR-5).
+- **Interface to the rest of the app:** **send broadcast**, **send to Peer**, **packet received for this phone**, **Peer reachable / gone**, **Peer count**.
+- **What goes up as packet received:** only what Messaging handles:
+  - verified Nearby posts;
+  - Noise handshakes and encrypted packets addressed to this phone, including ones rebuilt from fragments;
+  - Group messages from any sender, since bitchat broadcasts those unsigned and the sender's signature is inside the ciphertext.
+- **What stays in the Mesh:** sync requests, raw fragments and other bitchat-only types.
 
 | Path | Delivery | How |
 |---|---|---|
@@ -252,7 +309,13 @@ Interface to the rest of the app: **send broadcast**, **send to Peer**, **packet
 
 The Mesh never acknowledges or retries per hop: bitchat relays would not send the acknowledgements, and retries live in one place. Messaging's outbox resends a Direct Message until its delivered receipt arrives, and receivers drop duplicates by message ID (NFR-2, NFR-5).
 
-**Links** (NFR-3, NFR-8, NFR-6): each phone advertises and scans, and the core decides which devices to connect to, as radio commands. It holds at most 6 outgoing Links (bitchat's cap, counting connects in flight) and accepts at most 6 incoming, dropping the weakest when full; the cap is checked on a low-end Android phone in field tests. A device found while the outgoing Links are full replaces the weakest only if it is at least 10 dB stronger, so two similar devices don't swap back and forth. An incoming Link whose signal the adapter can't read counts as weakest. A Link out the core didn't ask for (iOS state restoration, background pending connects) is closed when 6 are already out. Connects go at most one per 0.5 s, as bitchat. Two Links to the same Peer collapse to one for sending (the first that came up), and a packet is never sent back to the Peer it came from on its other Link.
+**Links** (NFR-3, NFR-8, NFR-6): each phone advertises and scans, and the core decides which devices to connect to, as radio commands.
+
+- **Caps:** at most 6 outgoing Links (bitchat's cap, counting connects in flight) and at most 6 incoming, dropping the weakest when full. The cap is checked on a low-end Android phone in field tests.
+- **Replacing a Link:** a device found while the outgoing Links are full replaces the weakest only if it is at least 10 dB stronger, so two similar devices don't swap back and forth. An incoming Link whose signal the adapter can't read counts as weakest.
+- **Links the core didn't ask for** (iOS state restoration, background pending connects) are closed when 6 are already out.
+- **Pace:** at most one connect per 0.5 s, as bitchat.
+- **Two Links to one Peer** collapse to one for sending (the first that came up), and a packet is never sent back to the Peer it came from on its other Link.
 
 **Relay damping** (NFR-8, NFR-3), copied from bitchat iOS's `RelayController` and `BLEFanoutSelector` (C-3):
 
@@ -262,11 +325,20 @@ The Mesh never acknowledges or retries per hop: bitchat relays would not send th
 - **Subset**: a broadcast goes to a subset of about log2 of the Links, chosen deterministically from its packet ID. Announces, fragments, sync requests, nostrCarrier and voiceFrame go on every Link.
 - **Directed packets** go only on the next hop's Link when there is one, and nowhere if that is the Link they arrived on; otherwise on every Link.
 
-**Fragments** (NFR-6, NFR-1, NFR-4): a packet bigger than the smallest write size of the Links it goes on is split into bitchat fragments, the same set on each Link. This covers own sends, Relays, catch-up replies and held packets; fragments are never split again. Until the radio adapter reports a Link's write size it counts as 512 bytes. Only fragments of types Neel shows (Nearby posts, Noise packets, Group messages), broadcast or addressed to this phone, are reassembled; the rebuilt packet must be the type its fragments claimed, passes the same timestamp, signature and duplicate checks as any packet, and gets TTL 0 so it is never relayed whole. All other fragments are relayed one by one. Fragments are unsigned, so they are never delivered or stored for catch-up themselves; limits are under Failure modes.
+**Fragments** (NFR-6, NFR-1, NFR-4): a packet bigger than the smallest write size of the Links it goes on is split into bitchat fragments, the same set on each Link.
 
-**Catch-up sync** (NFR-2, FR-14), as bitchat iOS's `GossipSyncManager`: every 15 s the Peer on each Link gets a signed sync request (TTL 0, never relayed) carrying a Golomb-Rice filter of the packet IDs we hold (400 bytes, 1% false positives, with a `since` cursor when they don't all fit). It sends back what the filter lacks, as TTL 0 replies flagged so they are not relayed. A phone answers only the signed Peer bound to that Link, at most 8 times per 30 s. A reply older than the ± 120 s clock window is accepted only from a Link we asked in the last 30 s, and never from the future.
+- **What gets split:** own sends, Relays, catch-up replies and held packets. Fragments are never split again. Until the radio adapter reports a Link's write size, it counts as 512 bytes.
+- **What gets reassembled:** only fragments of types Neel shows (Nearby posts, Noise packets, Group messages), broadcast or addressed to this phone. The rebuilt packet must be the type its fragments claimed, passes the same timestamp, signature and duplicate checks as any packet, and gets TTL 0 so it is never relayed whole.
+- **Everything else** is relayed fragment by fragment.
+- **Fragments are unsigned**, so they are never delivered or stored for catch-up themselves. Their memory limits are under [Failure modes](#failure-modes).
 
-**Where Neel differs from current bitchat iOS** (checked at 5f88c6c, 2026-12-10, #88). Both are deliberate, and neither breaks either side's decoding or signature checks:
+**Catch-up sync** (NFR-2, FR-14), as bitchat iOS's `GossipSyncManager`:
+
+- **Asking:** every 15 s the Peer on each Link gets a signed sync request (TTL 0, never relayed). It carries a Golomb-Rice filter of the packet IDs we hold: 400 bytes, 1% false positives, with a `since` cursor when they don't all fit.
+- **Answering:** the Peer sends back what the filter lacks, as TTL 0 replies flagged so they are not relayed. A phone answers only the signed Peer bound to that Link, at most 8 times per 30 s.
+- **Accepting old replies:** a reply older than the ± 120 s clock window is accepted only from a Link we asked in the last 30 s, and never from the future.
+
+**Where Neel differs from current bitchat iOS** (checked at 5f88c6c, 2026-12-10, #88). These are deliberate, and neither breaks either side's decoding or signature checks:
 
 - **Compression**: Neel compresses any payload of 100+ bytes whose bytes are under 90 % distinct, as bitchat 04995f6 and Android do. Since then iOS compresses fewer payloads under 512 bytes. iOS checks a signature against the bytes as received, but Android and older iOS re-encode with the old rule to check it, so the old rule is the one every Peer accepts.
 - **Wire padding**: Neel pads Noise packets to 256, 512, 1,024 or 2,048 bytes with 16 bytes of headroom. iOS now pads to the next multiple of 256 with no headroom, but signs with the old rule, which is Neel's. Padding is stripped on receipt either way; a Neel frame is sometimes one size larger.
@@ -317,6 +389,8 @@ Messaging calls the Mesh (**send broadcast**, **send to Peer**) and Identity (en
 
 ## Failure modes
 
+*For each thing that can be slow, full, hostile or missing, what Neel does instead of breaking. The last column names the pattern (see the book key in [How to read this](#how-to-read-this)).*
+
 ### Mesh
 
 | Dependency or condition | When slow or down | Pattern |
@@ -362,6 +436,8 @@ Messaging calls the Mesh (**send broadcast**, **send to Peer**) and Identity (en
 
 ## Adapter boundaries
 
+*The exact interface each platform adapter implements. The shared code depends only on these ports, never on CoreBluetooth, Android BLE, the Keychain or the Keystore directly.*
+
 ### Mesh
 
 | External technology | Port (what the Mesh core depends on) | Adapters |
@@ -383,6 +459,8 @@ Two adapters vary across this seam, so it is a real one. The Mesh core is one mo
 **Unavailable** and **absent** are different results, which is what keeps a locked phone from generating a new Identity (Failure modes). QR codes are drawn in shared code; only scanning needs the camera.
 
 ## Testing strategy
+
+*Tests run the real code, with no mocks or simulators; time comes in through `tick(now)`. What automated tests can't prove (battery, real radios, crowds) is checked by hand on phones.*
 
 ### Mesh
 
@@ -409,6 +487,8 @@ The same rules as the Mesh: tests call the real code, with no mocks and no simul
 | Field, by hand | Direct Messages, Groups and QR verification work both ways with the current bitchat iOS release; Hindi renders on a 2 GB Android phone and on iOS 16; cold start to Nearby < 2 s on a 2 GB phone; monthly and before every release | NFR-4, NFR-6, FR-12 |
 
 ## Decisions
+
+*Where the reasons behind this design are written down.*
 
 - ADRs: [docs/adr/](adr/). Stack: [ADR-0003](adr/0003-kotlin-multiplatform.md), [ADR-0004](adr/0004-libsodium-with-own-noise-xx.md). Mesh: [ADR-0005](adr/0005-mesh-best-effort-crypto-agnostic-carrier.md). Identity and storage: [ADR-0006](adr/0006-keys-and-data-sealed-under-one-keystore-key.md), [ADR-0007](adr/0007-sealed-file-store-not-sqlite.md). Groups: [ADR-0008](adr/0008-groups-follow-bitchat-admin-state.md)
 - Smaller choices: [docs/stack.md](stack.md)

@@ -2,6 +2,8 @@
 
 An open-source chat app for phones that works with no internet, passing end-to-end encrypted messages between nearby phones over a Bluetooth mesh. Built first for internet shutdowns, protests and crowds.
 
+The words below are the ones to use in code, issues and UI text. Each entry gives the meaning, then the words to avoid, so everyone says the same thing.
+
 ## Network
 
 **Peer**:
@@ -23,7 +25,7 @@ The human-readable name shown alongside an Identity. Not unique and not verified
 _Avoid_: Username, handle, display name
 
 **Favourite**:
-An Identity you have starred so the app keeps it in your list and holds messages for it while it is out of range.
+An Identity you have starred so People keeps showing it, under Away, while it is out of range.
 _Avoid_: Contact, friend, buddy
 
 ## Conversations

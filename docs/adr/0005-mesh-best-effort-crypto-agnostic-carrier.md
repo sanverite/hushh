@@ -7,7 +7,7 @@ date: 2026-12-04
 
 bitchat iOS runs Noise sessions, delivery acknowledgements and relaying inside one Bluetooth service. Neel splits them: the Mesh moves packets without retrying per hop and without holding any key, signing what it originates and verifying signatures through two functions Identity gives it; Messaging owns end-to-end retries and receipts, and Identity owns Noise sessions. A Relay bug then cannot leak a key, and retries live in one place.
 
-**Requirements**: NFR-1, FR-5, NFR-2, NFR-5, NFR-4 (docs/architecture.md)
+**Requirements**: NFR-1 (privacy and security), FR-5 (relaying), NFR-2 (delivery rate), NFR-5 (latency), NFR-4 (bitchat interop) (see [architecture.md](../architecture.md#requirements))
 
 ## Considered Options
 

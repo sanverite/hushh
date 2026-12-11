@@ -55,9 +55,18 @@ Or open the repo root in Android Studio and run `androidApp`.
 
 ### iOS (16+)
 
-You also need a Mac with Xcode. Open `iosApp/iosApp.xcodeproj`, choose your team under Signing & Capabilities, pick your iPhone and press Run. A free Apple ID (a Personal Team) is enough to run it on your own iPhone, but the app then stops opening after 7 days until you run it from Xcode again, and if Xcode says the bundle ID is taken, change it to one of your own. Sharing builds with others (TestFlight) needs the paid Apple Developer Program. Xcode builds the shared Kotlin framework through Gradle, so `java` must be on the `PATH` that Xcode sees (or set `JAVA_HOME`).
+You also need a Mac with Xcode.
 
-The Xcode project and `Info.plist` are generated from `iosApp/project.yml`. To change them, edit that file and run `xcodegen` in `iosApp/` (`brew install xcodegen`), then commit the regenerated files.
+1. Open `iosApp/iosApp.xcodeproj`.
+2. Choose your team under **Signing & Capabilities**. If Xcode says the bundle ID is taken, change it to one of your own.
+3. Pick your iPhone and press **Run**.
+
+Good to know:
+
+- **A free Apple ID** (a Personal Team) is enough for your own iPhone, but the app stops opening after 7 days until you run it from Xcode again.
+- **Sharing builds with others** (TestFlight) needs the paid Apple Developer Program.
+- **Java:** Xcode builds the shared Kotlin framework through Gradle, so `java` must be on the `PATH` that Xcode sees (or set `JAVA_HOME`).
+- **Project settings:** the Xcode project and `Info.plist` are generated from `iosApp/project.yml`. To change them, edit that file, run `xcodegen` in `iosApp/` (`brew install xcodegen`), and commit the regenerated files.
 
 ### Tests
 
@@ -65,14 +74,21 @@ The Xcode project and `Info.plist` are generated from `iosApp/project.yml`. To c
 ./gradlew :shared:allTests
 ```
 
-The shared tests run on the JVM (Android host tests) and on the iOS simulator. CI (`.github/workflows/ci.yml`) runs them and builds the Android APK on Linux, and runs them on the iOS simulator and builds the iOS app on macOS, on pull requests from `feature/`, `bugfix/`, `hotfix/` and `chore/` branches, when the PR is opened and on each new push to it, and on every push to `main` (including PR merges). PRs from other branches, such as `docs/`, skip CI.
+The shared tests run on the JVM (Android host tests) and on the iOS simulator.
+
+CI (`.github/workflows/ci.yml`) has two jobs:
+
+- **Linux:** runs the tests and builds the Android APK.
+- **macOS:** runs the tests on the iOS simulator and builds the iOS app.
+
+It runs on every push to `main` (including PR merges), and on pull requests from `feature/`, `bugfix/`, `hotfix/` and `chore/` branches, when the PR is opened and on each new push to it. PRs from other branches, such as `docs/`, skip CI.
 
 ## Project docs
 
-- **Architecture:** [`docs/architecture.md`](docs/architecture.md): requirements, components, data model, failure modes and testing strategy.
+- **Architecture:** [`docs/architecture.md`](docs/architecture.md): requirements, components, data model, failure modes and testing strategy. Its "How to read this" section says where to start.
 - **Specs and tickets:** one spec issue per area, [Mesh #32](https://github.com/sanverite/neel/issues/32), [Identity #33](https://github.com/sanverite/neel/issues/33), [Storage #34](https://github.com/sanverite/neel/issues/34), [Messaging #35](https://github.com/sanverite/neel/issues/35) and [App shell #36](https://github.com/sanverite/neel/issues/36), each broken into build tickets as its sub-issues.
 - **Vocabulary:** [`GLOSSARY.md`](GLOSSARY.md).
-- **Decisions:** [`docs/adr/`](docs/adr), recorded as Architecture Decision Records; smaller, easy-to-reverse choices are in [`docs/stack.md`](docs/stack.md).
+- **Decisions:** [`docs/adr/`](docs/adr) lists the hard-to-reverse decisions, each with a one-line summary; smaller, easy-to-reverse choices are in [`docs/stack.md`](docs/stack.md).
 - **Screen design brief:** [`design/BRIEF.md`](design/BRIEF.md).
 
 ## Contributing and security

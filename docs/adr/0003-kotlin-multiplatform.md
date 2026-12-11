@@ -7,7 +7,7 @@ date: 2026-12-05
 
 We ship iOS and Android from one Kotlin Multiplatform codebase. The Mesh core, Identity and crypto, Messaging, the sealed store and Panic Wipe live in shared Kotlin and run on one core thread. The UI uses Compose Multiplatform. Only the platform seams are native: the Bluetooth radio, the keystore, notifications, camera QR scanning and background execution. First decided in 2026-11; re-derived from the requirements and reconfirmed on 2026-12-05 (#28).
 
-**Requirements**: NFR-4, NFR-8, NFR-2, NFR-1, NFR-6, FR-12, FR-13 (docs/architecture.md)
+**Requirements**: NFR-4 (bitchat interop), NFR-8 (Mesh capacity), NFR-2 (delivery rate), NFR-1 (privacy and security), NFR-6 (low-end phones), FR-12 (English and Hindi), FR-13 (background relaying) (see [architecture.md](../architecture.md#requirements))
 
 ## Considered Options
 

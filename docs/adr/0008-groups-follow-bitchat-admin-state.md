@@ -7,7 +7,7 @@ date: 2026-12-05
 
 Neel's product rule is that only the creator changes a Group (FR-14), and Neel only ever creates such Groups. For Groups made in bitchat, Neel stores the admin list and accepts state updates signed by any listed admin, because bitchat has added co-admins and a Neel member would otherwise silently lose the key after a co-admin's first change. Only the current epoch key is kept, as bitchat does. Unlike bitchat, an invite needs the invitee's consent before the Group shows.
 
-**Requirements**: FR-14, NFR-4, NFR-1, FR-8 (docs/architecture.md)
+**Requirements**: FR-14 (Groups), NFR-4 (bitchat interop), NFR-1 (privacy and security), FR-8 (Block) (see [architecture.md](../architecture.md#requirements))
 
 ## Considered Options
 
