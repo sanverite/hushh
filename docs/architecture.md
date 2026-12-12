@@ -456,7 +456,7 @@ Two adapters vary across this seam, so it is a real one. The Mesh core is one mo
 | Platform keystore | Load the data key (returns the key, **unavailable** or **absent**); create it; delete every app secret, including leftover iOS Keychain items | iOS Keychain (`AfterFirstUnlockThisDeviceOnly`, no iCloud); Android Keystore (AES-256-GCM key wrapping the data key, no user authentication, excluded from backup) |
 | File system | Read, write-then-rename and delete one file; list and delete everything | kotlinx-io on both platforms (one implementation, not a seam) |
 | Notifications | Show one text (the kind of message); clear all | `UNUserNotificationCenter` (iOS); `NotificationManager` with one channel (Android) |
-| Camera QR scanning | Start scanning → one decoded string; stop | AVFoundation metadata output (iOS); CameraX with ML Kit's bundled barcode model, which works offline (Android) |
+| Camera QR scanning | Start scanning → one decoded string; stop | AVFoundation metadata output (iOS); CameraX with zxing-cpp, open source and offline (Android) |
 | Background execution | Relaying on or off | Android foreground service of type `connectedDevice`, turned off from Settings (FR-13); iOS `bluetooth-central` and `bluetooth-peripheral` background modes with state restoration |
 
 **Unavailable** and **absent** are different results, which is what keeps a locked phone from generating a new Identity (Failure modes). QR codes are drawn in shared code; only scanning needs the camera.

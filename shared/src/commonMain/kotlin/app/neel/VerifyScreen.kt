@@ -70,7 +70,7 @@ import qrcode.raw.QRCodeProcessor
 
 /**
  * The platform's camera, showing a viewfinder and reporting the text of each QR code it sees.
- * Android uses CameraX with ML Kit's bundled model and iOS AVFoundation; both work offline.
+ * Android uses CameraX with zxing-cpp and iOS AVFoundation; both work offline.
  */
 typealias ScanQr = @Composable (modifier: Modifier, onScanned: (String) -> Unit) -> Unit
 

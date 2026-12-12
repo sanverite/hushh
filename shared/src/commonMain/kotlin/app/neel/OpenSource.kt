@@ -36,6 +36,5 @@ internal val openSource = listOf(
         listOf("androidx.camera:camera-camera2", "androidx.camera:camera-lifecycle", "androidx.camera:camera-view"),
     ),
     OpenSourceProject("qrcode-kotlin", "MIT", "https://github.com/g0dkar/qrcode-kotlin", "files/licences/mit-qrcode-kotlin.txt", listOf("io.github.g0dkar:qrcode-kotlin")),
-    // Not open source; replaced by zxing-cpp in #117.
-    OpenSourceProject("ML Kit barcode scanning", "ML Kit Terms of Service", "https://developers.google.com/ml-kit/terms", null, listOf("com.google.mlkit:barcode-scanning")),
+    OpenSourceProject("zxing-cpp", "Apache-2.0", "https://github.com/zxing-cpp/zxing-cpp", APACHE, listOf("io.github.zxing-cpp:android")),
 )
