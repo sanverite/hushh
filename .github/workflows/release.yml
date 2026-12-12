@@ -1,0 +1,65 @@
+name: Release
+
+# Pushing a tag such as v0.1.0 builds the Android APK, signs it with the release key and attaches it,
+# with its checksum, to a GitHub Release (#118).
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+jobs:
+  android:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: The tag matches the app's version
+        run: |
+          version=$(sed -n 's/^val appVersion = "\(.*\)"/\1/p' androidApp/build.gradle.kts)
+          test "$GITHUB_REF_NAME" = "v$version" || { echo "Tag $GITHUB_REF_NAME doesn't match versionName $version"; exit 1; }
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Tests
+        run: ./gradlew :shared:testAndroidHostTest
+      # Only this step sees the signing secrets.
+      - name: Signed release APK
+        env:
+          NEEL_KEYSTORE: ${{ runner.temp }}/release.jks
+          NEEL_KEYSTORE_BASE64: ${{ secrets.NEEL_KEYSTORE_BASE64 }}
+          NEEL_KEYSTORE_PASSWORD: ${{ secrets.NEEL_KEYSTORE_PASSWORD }}
+          NEEL_KEY_ALIAS: ${{ secrets.NEEL_KEY_ALIAS }}
+          NEEL_KEY_PASSWORD: ${{ secrets.NEEL_KEY_PASSWORD }}
+        run: |
+          test -n "$NEEL_KEYSTORE_BASE64" -a -n "$NEEL_KEYSTORE_PASSWORD" -a -n "$NEEL_KEY_ALIAS" -a -n "$NEEL_KEY_PASSWORD" \
+            || { echo "The release signing secrets are missing: see #118"; exit 1; }
+          trap 'rm -f "$NEEL_KEYSTORE"' EXIT
+          echo "$NEEL_KEYSTORE_BASE64" | base64 --decode > "$NEEL_KEYSTORE"
+          ./gradlew :androidApp:assembleRelease
+      - name: Checksum and signing certificate
+        run: |
+          apk="neel-$VERSION.apk"
+          mv androidApp/build/outputs/apk/release/androidApp-release.apk "$apk"
+          sha256sum "$apk" > "$apk.sha256"
+          apksigner=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)/apksigner
+          "$apksigner" verify --print-certs "$apk" | grep 'SHA-256' > certificate.txt
+          cat "$apk.sha256" certificate.txt
+      - name: GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          {
+            echo "Neel $VERSION for Android 8.0 and later. Pre-alpha: not ready to rely on for your safety."
+            echo
+            echo "Check your download before installing (see the README):"
+            echo
+            echo '```'
+            cat "neel-$VERSION.apk.sha256" certificate.txt
+            echo '```'
+          } > notes.md
+          gh release create "$GITHUB_REF_NAME" "neel-$VERSION.apk" "neel-$VERSION.apk.sha256" \
+            --title "Neel $VERSION" --notes-file notes.md --prerelease

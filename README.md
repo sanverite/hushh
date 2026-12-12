@@ -38,6 +38,30 @@ All screens, in dark and light for both platforms, are in [`design/exports/`](de
 
 The code is written by AI coding agents (Claude Code) and tested by hand on real phones.
 
+## Install on Android
+
+There is no store listing yet. Each release on [GitHub Releases](https://github.com/sanverite/neel/releases) has a signed APK (`neel-<version>.apk`) and its SHA-256 checksum.
+
+1. Download the APK on your phone, open it and allow installs from your browser or file manager when Android asks.
+2. To get updates, check the Releases page, or add the repo to [Obtainium](https://github.com/ImranR98/Obtainium) and turn on **Include prereleases** (every release is a pre-release while Neel is pre-alpha).
+
+**Check a copy before installing**, especially one passed to you phone to phone: its signing certificate must be Neel's. On a computer:
+
+```sh
+sha256sum -c neel-<version>.apk.sha256       # Linux; on a Mac: shasum -a 256 -c neel-<version>.apk.sha256
+apksigner verify --print-certs neel-<version>.apk | grep SHA-256     # apksigner is in the Android SDK build-tools
+```
+
+On a phone, without a computer, [AppVerifier](https://github.com/soupslurpr/AppVerifier) shows an installed app's certificate SHA-256 to compare.
+
+Neel's release certificate SHA-256 is:
+
+```
+(added when the release key is created, #118; apksigner's format: lowercase hex, no colons)
+```
+
+Any APK signed with a different certificate is not Neel: don't install it.
+
 ## Build and run
 
 The repo has one shared Kotlin Multiplatform module (`shared/`: core and Compose UI) and two thin app targets (`androidApp/` and `iosApp/`). You need JDK 17 for every build.
@@ -111,6 +135,7 @@ Neel stands on the work of these open-source projects. Thank you to everyone who
 | [AndroidX Activity](https://developer.android.com/jetpack/androidx/releases/activity) and [CameraX](https://developer.android.com/jetpack/androidx/releases/camera) | The Android app shell and the camera for scanning QR codes | Apache-2.0 |
 | [qrcode-kotlin](https://github.com/g0dkar/qrcode-kotlin) | Drawing your QR code in Verify | MIT |
 | [Gradle](https://gradle.org), the [Android Gradle Plugin](https://developer.android.com/build) and [XcodeGen](https://github.com/yonaskolb/XcodeGen) | Building the apps (not shipped in them) | Apache-2.0, Apache-2.0, MIT |
+| [figCraft](https://github.com/storytold/figcraft) | Designing every screen (`design/neel.figcraft`) and exporting them (not shipped in the app) | Apache-2.0 |
 
 Android scans QR codes with Google's ML Kit, which isn't open source; [#117](https://github.com/sanverite/neel/issues/117) replaces it with zxing-cpp.
 

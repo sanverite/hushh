@@ -6,6 +6,10 @@
 build/
 local.properties
 
+# Release signing keys: never commit them
+*.jks
+*.keystore
+
 # IDEs
 .idea/
 *.iml
