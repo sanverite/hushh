@@ -115,6 +115,9 @@
     <string name="auto_delete_day">24 घंटे</string>
     <string name="auto_delete_week">7 दिन</string>
     <string name="settings_nickname_hint">आपके मैसेज के साथ दिखता है। यह अनोखा नहीं है, कोई भी यही नाम चुन सकता है।</string>
+    <string name="settings_section_about">परिचय</string>
+    <string name="settings_open_source">ओपन-सोर्स लाइसेंस</string>
+    <string name="settings_open_source_body">Neel इन मुफ़्त, ओपन प्रोजेक्ट्स पर बना है। इन्हें बनाने वाले सभी लोगों का धन्यवाद।</string>
     <string name="settings_panic_wipe">पैनिक वाइप</string>
     <string name="settings_panic_wipe_body">सारे मैसेज, आपकी पहचान, पसंदीदा और सेटिंग्स मिटा देता है। वापस नहीं हो सकता।</string>
     <string name="settings_panic_wipe_tip">टिप: मुख्य स्क्रीन से पैनिक वाइप के लिए लोगो को 2 सेकंड दबाकर रखें।</string>

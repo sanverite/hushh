@@ -115,6 +115,9 @@
     <string name="auto_delete_day">24 h</string>
     <string name="auto_delete_week">7 days</string>
     <string name="settings_nickname_hint">Shown next to your messages. Not unique, and anyone can pick the same.</string>
+    <string name="settings_section_about">About</string>
+    <string name="settings_open_source">Open-source licences</string>
+    <string name="settings_open_source_body">Neel is built on these free, open projects. Thank you to everyone who makes them.</string>
     <string name="settings_panic_wipe">Panic Wipe</string>
     <string name="settings_panic_wipe_body">Erases all messages, your identity, favourites and settings. Cannot be undone.</string>
     <string name="settings_panic_wipe_tip">Tip: hold the logo for 2 seconds to Panic Wipe from the main screens.</string>

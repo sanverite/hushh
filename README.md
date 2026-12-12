@@ -96,6 +96,24 @@ It runs on every push to `main` (including PR merges), and on pull requests from
 - See [`CONTRIBUTING.md`](CONTRIBUTING.md) to contribute.
 - **Found a security problem?** Report it privately as described in [`SECURITY.md`](SECURITY.md). Please don't open a public issue.
 
+## Thanks
+
+Neel stands on the work of these open-source projects. Thank you to everyone who builds them. The app lists them, with their licences, under **Settings → Open-source licences**.
+
+| Project | What Neel uses it for | Licence |
+|---|---|---|
+| [bitchat](https://github.com/permissionlesstech/bitchat) | The Bluetooth mesh protocol Neel speaks, and iOS code we read and reuse | Unlicense (public domain) |
+| [libsodium](https://libsodium.org) | All the cryptography: X25519, ChaCha20-Poly1305, Ed25519, SHA-256 | ISC |
+| [Kotlin Multiplatform libsodium bindings](https://github.com/ionspin/kotlin-multiplatform-libsodium) | Calling libsodium from shared Kotlin on Android and iOS | Apache-2.0 |
+| [Kotlin](https://kotlinlang.org) | The language and standard library | Apache-2.0 |
+| [kotlinx.coroutines](https://github.com/Kotlin/kotlinx.coroutines), [kotlinx.serialization](https://github.com/Kotlin/kotlinx.serialization), [kotlinx-io](https://github.com/Kotlin/kotlinx-io), [kotlinx-datetime](https://github.com/Kotlin/kotlinx-datetime) | The core thread, the sealed files' contents, file access and time | Apache-2.0 |
+| [Compose Multiplatform](https://github.com/JetBrains/compose-multiplatform) and Material 3 | Every screen, on both platforms | Apache-2.0 |
+| [AndroidX Activity](https://developer.android.com/jetpack/androidx/releases/activity) and [CameraX](https://developer.android.com/jetpack/androidx/releases/camera) | The Android app shell and the camera for scanning QR codes | Apache-2.0 |
+| [qrcode-kotlin](https://github.com/g0dkar/qrcode-kotlin) | Drawing your QR code in Verify | MIT |
+| [Gradle](https://gradle.org), the [Android Gradle Plugin](https://developer.android.com/build) and [XcodeGen](https://github.com/yonaskolb/XcodeGen) | Building the apps (not shipped in them) | Apache-2.0, Apache-2.0, MIT |
+
+Android scans QR codes with Google's ML Kit, which isn't open source; [#117](https://github.com/sanverite/neel/issues/117) replaces it with zxing-cpp.
+
 ## Licence
 
 [Apache-2.0](LICENSE).

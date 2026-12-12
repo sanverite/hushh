@@ -23,6 +23,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -47,6 +48,7 @@ import neel.shared.generated.resources.auto_delete_hour
 import neel.shared.generated.resources.auto_delete_week
 import neel.shared.generated.resources.ic_bluetooth
 import neel.shared.generated.resources.ic_globe
+import neel.shared.generated.resources.ic_info
 import neel.shared.generated.resources.ic_pencil
 import neel.shared.generated.resources.ic_settings
 import neel.shared.generated.resources.ic_qr
@@ -66,10 +68,13 @@ import neel.shared.generated.resources.settings_background_body
 import neel.shared.generated.resources.settings_language
 import neel.shared.generated.resources.settings_nickname
 import neel.shared.generated.resources.settings_nickname_hint
+import neel.shared.generated.resources.settings_open_source
+import neel.shared.generated.resources.settings_open_source_body
 import neel.shared.generated.resources.settings_panic_wipe
 import neel.shared.generated.resources.settings_panic_wipe_body
 import neel.shared.generated.resources.settings_panic_wipe_tip
 import neel.shared.generated.resources.settings_save
+import neel.shared.generated.resources.settings_section_about
 import neel.shared.generated.resources.settings_section_app
 import neel.shared.generated.resources.settings_section_you
 import neel.shared.generated.resources.settings_verify
@@ -102,6 +107,7 @@ fun SettingsScreen(
     var picking by remember { mutableStateOf(false) }
     var choosing by remember { mutableStateOf(false) }
     var theming by remember { mutableStateOf(false) }
+    var crediting by remember { mutableStateOf(false) }
     val colors = MaterialTheme.colorScheme
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = 24.dp)) {
         SectionHeader(stringResource(Res.string.settings_section_you), first = true)
@@ -121,6 +127,8 @@ fun SettingsScreen(
                 lead = { LeadIcon(Res.drawable.ic_bluetooth) },
             ) { Toggle(backgroundRelay, onBackgroundRelay) }
         }
+        SectionHeader(stringResource(Res.string.settings_section_about))
+        SettingRow(Res.drawable.ic_info, Color(0xFF8E8E93), stringResource(Res.string.settings_open_source), null) { crediting = true }
         Spacer(Modifier.height(if (isIos) 34.dp else 24.dp))
         ListRow(
             stringResource(Res.string.settings_panic_wipe),
@@ -131,6 +139,7 @@ fun SettingsScreen(
         )
         ListFooter(stringResource(Res.string.settings_panic_wipe_body) + "\n\n" + stringResource(Res.string.settings_panic_wipe_tip))
     }
+    if (crediting) OpenSourceSheet { crediting = false }
     if (editing) NicknameSheet(nickname, { editing = false }) {
         editing = false
         onNicknameChange(it)
@@ -249,6 +258,29 @@ private fun NicknameSheet(nickname: String, onDismiss: () -> Unit, onSave: (Stri
         )
         Spacer(Modifier.size(16.dp))
         PrimaryButton(stringResource(Res.string.settings_save), ::save)
+    }
+}
+
+/** The projects Neel is built on, each with its licence, then each licence's full text (#122). */
+@Composable
+private fun OpenSourceSheet(onDismiss: () -> Unit) {
+    val muted = MaterialTheme.colorScheme.onSurfaceVariant
+    val byFile = openSource.filter { it.licenceFile != null }.groupBy { it.licenceFile!! }
+    val texts by produceState(emptyMap<String, String>()) { value = byFile.keys.associateWith { Res.readBytes(it).decodeToString() } }
+    Sheet(onDismiss) {
+        Column(Modifier.verticalScroll(rememberScrollState())) {
+            Text(stringResource(Res.string.settings_open_source), style = MaterialTheme.typography.titleMedium)
+            Text(stringResource(Res.string.settings_open_source_body), Modifier.padding(top = 4.dp, bottom = 8.dp), style = MaterialTheme.typography.bodySmall, color = muted)
+            for (project in openSource) {
+                Text(project.name, Modifier.padding(top = 8.dp), style = MaterialTheme.typography.bodyLarge)
+                Text("${project.licence} · ${project.url}", style = MaterialTheme.typography.bodySmall, color = muted)
+            }
+            for ((file, projects) in byFile) {
+                HorizontalDivider(Modifier.padding(vertical = 16.dp))
+                Text(projects.joinToString { it.name }, style = MaterialTheme.typography.titleSmall)
+                Text(texts[file].orEmpty(), Modifier.padding(top = 8.dp), style = MaterialTheme.typography.bodySmall, color = muted)
+            }
+        }
     }
 }
 
