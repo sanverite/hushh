@@ -57,7 +57,7 @@ On a phone, without a computer, [AppVerifier](https://github.com/soupslurpr/AppV
 Neel's release certificate SHA-256 is:
 
 ```
-(added when the release key is created, #118; apksigner's format: lowercase hex, no colons)
+01f780cf9e3c891617c69dd321bdcf2efb75f64669d791a2bc6f16c9185971e7
 ```
 
 Any APK signed with a different certificate is not Neel: don't install it.
