@@ -20,8 +20,8 @@ class OpenSourceTest {
 
     @Test
     fun everyLicenceTextIsInTheApp() {
-        for (project in openSource) project.licenceFile?.let {
-            assertTrue(File("src/commonMain/composeResources/$it").isFile, "${project.name}: $it is missing")
+        for (project in openSource) {
+            assertTrue(File("src/commonMain/composeResources/${project.licenceFile}").isFile, "${project.name}: ${project.licenceFile} is missing")
         }
     }
 }

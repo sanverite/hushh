@@ -133,11 +133,10 @@ Neel stands on the work of these open-source projects. Thank you to everyone who
 | [kotlinx.coroutines](https://github.com/Kotlin/kotlinx.coroutines), [kotlinx.serialization](https://github.com/Kotlin/kotlinx.serialization), [kotlinx-io](https://github.com/Kotlin/kotlinx-io), [kotlinx-datetime](https://github.com/Kotlin/kotlinx-datetime) | The core thread, the sealed files' contents, file access and time | Apache-2.0 |
 | [Compose Multiplatform](https://github.com/JetBrains/compose-multiplatform) and Material 3 | Every screen, on both platforms | Apache-2.0 |
 | [AndroidX Activity](https://developer.android.com/jetpack/androidx/releases/activity) and [CameraX](https://developer.android.com/jetpack/androidx/releases/camera) | The Android app shell and the camera for scanning QR codes | Apache-2.0 |
+| [zxing-cpp](https://github.com/zxing-cpp/zxing-cpp) | Reading QR codes on Android | Apache-2.0 |
 | [qrcode-kotlin](https://github.com/g0dkar/qrcode-kotlin) | Drawing your QR code in Verify | MIT |
 | [Gradle](https://gradle.org), the [Android Gradle Plugin](https://developer.android.com/build) and [XcodeGen](https://github.com/yonaskolb/XcodeGen) | Building the apps (not shipped in them) | Apache-2.0, Apache-2.0, MIT |
 | [figCraft](https://github.com/storytold/figcraft) | Designing every screen (`design/neel.figcraft`) and exporting them (not shipped in the app) | Apache-2.0 |
-
-Android scans QR codes with Google's ML Kit, which isn't open source; [#117](https://github.com/sanverite/neel/issues/117) replaces it with zxing-cpp.
 
 ## Licence
 

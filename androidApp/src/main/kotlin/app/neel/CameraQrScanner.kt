@@ -5,12 +5,12 @@ import android.content.pm.PackageManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.camera.core.CameraSelector
-import androidx.camera.core.ExperimentalGetImage
 import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.Preview
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -22,13 +22,10 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.LifecycleOwner
-import com.google.mlkit.vision.barcode.BarcodeScannerOptions
-import com.google.mlkit.vision.barcode.BarcodeScanning
-import com.google.mlkit.vision.barcode.common.Barcode
-import com.google.mlkit.vision.common.InputImage
+import java.util.concurrent.Executors
+import zxingcpp.BarcodeReader
 
-/** The back camera with ML Kit reading QR codes, for the Verify screen. Asks for the camera the first time. */
-@OptIn(ExperimentalGetImage::class)
+/** The back camera with zxing-cpp reading QR codes, for the Verify screen. Asks for the camera the first time. */
 @Composable
 fun CameraQrScanner(owner: LifecycleOwner, modifier: Modifier, onScanned: (String) -> Unit) {
     val context = LocalContext.current
@@ -39,6 +36,9 @@ fun CameraQrScanner(owner: LifecycleOwner, modifier: Modifier, onScanned: (Strin
     LaunchedEffect(Unit) { if (!granted) ask.launch(Manifest.permission.CAMERA) }
     if (!granted) return
     val latest by rememberUpdatedState(onScanned)
+    // zxing-cpp decodes synchronously, so frames are read off the main thread.
+    val worker = remember { Executors.newSingleThreadExecutor() }
+    DisposableEffect(Unit) { onDispose { worker.shutdown() } }
     AndroidView(
         factory = { context ->
             val view = PreviewView(context)
@@ -46,13 +46,11 @@ fun CameraQrScanner(owner: LifecycleOwner, modifier: Modifier, onScanned: (Strin
             val future = ProcessCameraProvider.getInstance(context)
             future.addListener({
                 val preview = Preview.Builder().build().also { it.surfaceProvider = view.surfaceProvider }
-                val scanner = BarcodeScanning.getClient(BarcodeScannerOptions.Builder().setBarcodeFormats(Barcode.FORMAT_QR_CODE).build())
+                val reader = BarcodeReader(BarcodeReader.Options(formats = setOf(BarcodeReader.Format.QR_CODE)))
                 val analysis = ImageAnalysis.Builder().setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST).build()
-                analysis.setAnalyzer(main) { frame ->
-                    val image = frame.image ?: return@setAnalyzer frame.close()
-                    scanner.process(InputImage.fromMediaImage(image, frame.imageInfo.rotationDegrees))
-                        .addOnSuccessListener { codes -> codes.firstNotNullOfOrNull { it.rawValue }?.let { latest(it) } }
-                        .addOnCompleteListener { frame.close() }
+                analysis.setAnalyzer(worker) { frame ->
+                    val text = frame.use { reader.read(it).firstNotNullOfOrNull { code -> code.text } }
+                    if (text != null) main.execute { latest(text) }
                 }
                 future.get().run {
                     unbindAll()
