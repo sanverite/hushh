@@ -265,7 +265,7 @@ private fun NicknameSheet(nickname: String, onDismiss: () -> Unit, onSave: (Stri
 @Composable
 private fun OpenSourceSheet(onDismiss: () -> Unit) {
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
-    val byFile = openSource.filter { it.licenceFile != null }.groupBy { it.licenceFile!! }
+    val byFile = openSource.groupBy { it.licenceFile }
     val texts by produceState(emptyMap<String, String>()) { value = byFile.keys.associateWith { Res.readBytes(it).decodeToString() } }
     Sheet(onDismiss) {
         Column(Modifier.verticalScroll(rememberScrollState())) {

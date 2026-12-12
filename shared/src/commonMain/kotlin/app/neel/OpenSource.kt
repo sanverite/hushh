@@ -4,7 +4,7 @@ package app.neel
  * An open-source project Neel uses, credited in Settings. [modules] are its Maven coordinates in
  * `gradle/libs.versions.toml`, so OpenSourceTest fails when a new library isn't credited.
  */
-internal class OpenSourceProject(val name: String, val licence: String, val url: String, val licenceFile: String?, val modules: List<String> = emptyList())
+internal class OpenSourceProject(val name: String, val licence: String, val url: String, val licenceFile: String, val modules: List<String> = emptyList())
 
 private const val APACHE = "files/licences/apache-2.0.txt"
 
