@@ -271,6 +271,7 @@ fun App(
     notifications: Notifications? = null,
     permissions: Permissions? = null,
     relay: BackgroundRelay? = null,
+    shareApp: (() -> Unit)? = null,
     startRadio: StartRadio? = null,
 ) {
     // The Core, and a Panic Wipe under way, sit outside the screens a language switch rebuilds, so a
@@ -632,7 +633,7 @@ fun App(
                             // Android only: iOS has no background toggle.
                             backgroundRelay = if (relay != null) state.backgroundRelay else null,
                             onBackgroundRelay = { on -> running.post { messaging.setBackgroundRelay(on) } },
-                            onVerify = { verifying = true }, onPanicWipe = wipe,
+                            onVerify = { verifying = true }, onPanicWipe = wipe, onShareApp = shareApp,
                         ) { new ->
                             nickname = new
                             running.post { saveNickname(new) }

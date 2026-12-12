@@ -116,6 +116,10 @@
     <string name="auto_delete_week">7 दिन</string>
     <string name="settings_nickname_hint">आपके मैसेज के साथ दिखता है। यह अनोखा नहीं है, कोई भी यही नाम चुन सकता है।</string>
     <string name="settings_section_about">परिचय</string>
+    <string name="settings_share">Neel शेयर करें</string>
+    <string name="settings_share_body">पास के किसी व्यक्ति को Quick Share या Bluetooth से ऐप भेजें</string>
+    <string name="settings_share_note">Neel ऐप पास के किसी व्यक्ति को Quick Share या Bluetooth से भेजता है। उनके फ़ोन पर, वे फ़ाइल पर टैप करें और Android के पूछने पर इंस्टॉल की अनुमति दें।\n\nकॉपी सिर्फ़ उसी से इंस्टॉल करें जिस पर आप भरोसा करते हैं।</string>
+    <string name="settings_share_button">शेयर करें</string>
     <string name="settings_open_source">ओपन-सोर्स लाइसेंस</string>
     <string name="settings_open_source_body">Neel इन मुफ़्त, ओपन प्रोजेक्ट्स पर बना है। इन्हें बनाने वाले सभी लोगों का धन्यवाद।</string>
     <string name="settings_panic_wipe">पैनिक वाइप</string>

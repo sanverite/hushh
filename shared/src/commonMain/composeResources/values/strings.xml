@@ -116,6 +116,10 @@
     <string name="auto_delete_week">7 days</string>
     <string name="settings_nickname_hint">Shown next to your messages. Not unique, and anyone can pick the same.</string>
     <string name="settings_section_about">About</string>
+    <string name="settings_share">Share Neel</string>
+    <string name="settings_share_body">Send the app to someone nearby, over Quick Share or Bluetooth</string>
+    <string name="settings_share_note">Sends the Neel app to someone nearby, over Quick Share or Bluetooth. On their phone, they tap the file and allow installs when Android asks.\n\nOnly install a copy from someone you trust.</string>
+    <string name="settings_share_button">Share</string>
     <string name="settings_open_source">Open-source licences</string>
     <string name="settings_open_source_body">Neel is built on these free, open projects. Thank you to everyone who makes them.</string>
     <string name="settings_panic_wipe">Panic Wipe</string>

@@ -48,7 +48,7 @@ class MainActivity : ComponentActivity() {
                     }
                 })
             }) {
-                App(coreThread, storage, scanQr = { modifier, onScanned -> CameraQrScanner(this, modifier, onScanned) }, notifications, permissions, AndroidBackgroundRelay(context)) { core, messaging ->
+                App(coreThread, storage, scanQr = { modifier, onScanned -> CameraQrScanner(this, modifier, onScanned) }, notifications, permissions, AndroidBackgroundRelay(context), shareApp = { shareApp(this) }) { core, messaging ->
                     AndroidRadio(context, core, messaging).also { it.begin() }
                 }
             }
