@@ -71,6 +71,15 @@ Threads, languages, background running and QR codes.
 | Android foreground service of type `connectedDevice`, turned off in Settings; iOS `bluetooth-central` and `bluetooth-peripheral` background modes with state restoration | WorkManager; iOS background fetch | The only ways each OS keeps BLE running in the background | FR-13, NFR-3 | 2026-12-05 |
 | QR drawn in shared code with qrcode-kotlin (MIT, its matrix only); scanned with AVFoundation (iOS) and CameraX with ML Kit's bundled barcode model (Android) | ZXing on both; ML Kit's Play-services model | Built-in on iOS; the bundled model works offline and without Play services | FR-7 | 2026-12-05 |
 
+## Releases
+
+How builds reach phones.
+
+| Choice | Alternatives | Why | Requirements | Date |
+|---|---|---|---|---|
+| One release key, held only in GitHub secrets and the maintainer's offline backup, signs every Android build: GitHub Releases, Google Play ("use my own key" in Play App Signing) and F-Droid if its build is reproducible (otherwise F-Droid signs with its own key) | A Google-generated Play key plus a separate sideload key | Installs from any source update each other, and a copy passed phone to phone can be checked against one published fingerprint | C-4, NFR-1 | 2026-12-12 |
+| A `v*` tag builds, tests and signs the APK in CI and attaches it to a GitHub pre-release with its SHA-256 checksum; the tag must match `versionName` | Building releases by hand | Repeatable, and the checksum and certificate come from the same run | NFR-1 | 2026-12-12 |
+
 ## Testing
 
 | Choice | Alternatives | Why | Requirements | Date |
