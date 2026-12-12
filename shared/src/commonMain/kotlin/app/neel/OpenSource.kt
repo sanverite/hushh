@@ -1,8 +1,9 @@
 package app.neel
 
 /**
- * An open-source project Neel uses, credited in Settings. [modules] are its Maven coordinates in
- * `gradle/libs.versions.toml`, so OpenSourceTest fails when a new library isn't credited.
+ * An open-source project Neel uses, credited in Settings. [modules] are its Maven coordinates;
+ * OpenSourceTest fails when one in `gradle/libs.versions.toml` isn't credited. Indirect libraries
+ * are listed by hand.
  */
 internal class OpenSourceProject(val name: String, val licence: String, val url: String, val licenceFile: String, val modules: List<String> = emptyList())
 
@@ -36,5 +37,10 @@ internal val openSource = listOf(
         listOf("androidx.camera:camera-camera2", "androidx.camera:camera-lifecycle", "androidx.camera:camera-view"),
     ),
     OpenSourceProject("qrcode-kotlin", "MIT", "https://github.com/g0dkar/qrcode-kotlin", "files/licences/mit-qrcode-kotlin.txt", listOf("io.github.g0dkar:qrcode-kotlin")),
+    // Indirect: MIT and BSD ask for their notices too (#126). CameraX core's POM lists BSD-3 for libyuv.
+    OpenSourceProject("libyuv (in CameraX)", "BSD-3-Clause", "https://chromium.googlesource.com/libyuv/libyuv", "files/licences/bsd-3-libyuv.txt"),
+    OpenSourceProject("Checker Framework qualifiers (via Guava)", "MIT", "https://github.com/typetools/checker-framework", "files/licences/mit-checker-qual.txt", listOf("org.checkerframework:checker-qual")),
+    OpenSourceProject("resource-loader (via the libsodium bindings)", "MIT", "https://github.com/terl/resource-loader", "files/licences/mit-resource-loader.txt", listOf("com.goterl:resource-loader")),
+    OpenSourceProject("SLF4J API (via the libsodium bindings)", "MIT", "https://github.com/qos-ch/slf4j", "files/licences/mit-slf4j.txt", listOf("org.slf4j:slf4j-api")),
     OpenSourceProject("zxing-cpp", "Apache-2.0", "https://github.com/zxing-cpp/zxing-cpp", APACHE, listOf("io.github.zxing-cpp:android")),
 )
