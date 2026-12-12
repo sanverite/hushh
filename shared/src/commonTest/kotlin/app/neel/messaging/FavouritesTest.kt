@@ -51,7 +51,7 @@ class FavouritesTest {
         assertTrue(restarted.state.people.any { it.fingerprint == bilal.fingerprint }, "kept after a restart")
         mesh.disconnect(0, 1)
         restarted.messaging.setAutoDelete(AutoDelete.Hour)
-        mesh.settle(60 * 60 * 1_000L)
+        mesh.settle(60 * 60 * 1_000L, step = 1_000)
         assertTrue(restarted.state.people.none { it.fingerprint == bilal.fingerprint }, "gone with the conversation")
     }
 
