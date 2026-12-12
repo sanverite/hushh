@@ -149,6 +149,7 @@ class Messaging(
     fun onIdentityEvent(event: IdentityEvent) {
         when (event) {
             is IdentityEvent.Verified -> refreshPeople()
+            is IdentityEvent.Opened -> receiveDirect(event.message.from, event.message.plaintext)
             // Messages, invites and key updates that waited for the handshake go now.
             is IdentityEvent.SessionReady -> {
                 pending(event.fingerprint).forEach { attempt(event.fingerprint, it) }

@@ -56,6 +56,35 @@ class NoiseSessionsTest {
         assertTrue(b.noiseReceived().isEmpty())
     }
 
+    /**
+     * Relays wait a random time, so a message can overtake the handshake message that completes its
+     * session (#132). It is held, then opened once the session is ready.
+     */
+    @Test
+    fun aMessageThatOvertakesTheLastHandshakeMessageOpensOnceTheSessionIsReady() = withSodium {
+        val (asha, chen) = Identity.generate() to Identity.generate()
+        val toChen = mutableListOf<Packet>()
+        val toAsha = mutableListOf<Packet>()
+        val chenEvents = mutableListOf<IdentityEvent>()
+        val a = IdentityCore(send = { _, type, payload -> toChen += Packet(type, asha.peerId.toBytes(), 0, payload) })
+        val c = IdentityCore(send = { _, type, payload -> toAsha += Packet(type, chen.peerId.toBytes(), 0, payload) }, events = { chenEvents += it })
+        a.unlock(Me(asha, "asha"))
+        c.unlock(Me(chen, "chen"))
+        val chenFingerprint = Fingerprint.of(chen.noisePublicKey)
+
+        assertNull(a.encrypt(chenFingerprint, "hi".encodeToByteArray()), "starts the handshake")
+        c.onMeshEvent(MeshEvent.PacketReceived(toChen.removeAt(0)))
+        a.onMeshEvent(MeshEvent.PacketReceived(toAsha.removeAt(0)))
+        val lastHandshake = toChen.removeAt(0)
+        val message = Packet(Packet.TYPE_NOISE_ENCRYPTED, asha.peerId.toBytes(), 0, assertNotNull(a.encrypt(chenFingerprint, "water at the east gate".encodeToByteArray())))
+
+        assertNull(c.decrypt(message), "no session yet: held")
+        c.onMeshEvent(MeshEvent.PacketReceived(lastHandshake))
+        val opened = chenEvents.filterIsInstance<IdentityEvent.Opened>().single()
+        assertEquals(Fingerprint.of(asha.noisePublicKey), opened.message.from)
+        assertEquals("water at the east gate", opened.message.plaintext.decodeToString())
+    }
+
     @Test
     fun afterTheRecipientRestartsANewHandshakeGetsMessagesThrough() = withSodium {
         val mesh = TestMesh(3, listOf(0 to 1, 1 to 2)).opensNoiseByHand()
