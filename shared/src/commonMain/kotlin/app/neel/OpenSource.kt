@@ -31,7 +31,7 @@ internal val openSource = listOf(
             "org.jetbrains.compose.components:components-resources", "org.jetbrains.androidx.navigationevent:navigationevent-compose",
         ),
     ),
-    OpenSourceProject("AndroidX Activity", "Apache-2.0", "https://developer.android.com/jetpack/androidx/releases/activity", APACHE, listOf("androidx.activity:activity-compose")),
+    OpenSourceProject("AndroidX Activity and Core", "Apache-2.0", "https://developer.android.com/jetpack/androidx", APACHE, listOf("androidx.activity:activity-compose", "androidx.core:core")),
     OpenSourceProject(
         "CameraX", "Apache-2.0", "https://developer.android.com/jetpack/androidx/releases/camera", APACHE,
         listOf("androidx.camera:camera-camera2", "androidx.camera:camera-lifecycle", "androidx.camera:camera-view"),

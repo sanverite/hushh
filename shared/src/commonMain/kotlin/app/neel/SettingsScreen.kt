@@ -4,6 +4,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -49,6 +50,7 @@ import neel.shared.generated.resources.auto_delete_week
 import neel.shared.generated.resources.ic_bluetooth
 import neel.shared.generated.resources.ic_globe
 import neel.shared.generated.resources.ic_info
+import neel.shared.generated.resources.ic_share
 import neel.shared.generated.resources.ic_pencil
 import neel.shared.generated.resources.ic_settings
 import neel.shared.generated.resources.ic_qr
@@ -75,6 +77,10 @@ import neel.shared.generated.resources.settings_panic_wipe_body
 import neel.shared.generated.resources.settings_panic_wipe_tip
 import neel.shared.generated.resources.settings_save
 import neel.shared.generated.resources.settings_section_about
+import neel.shared.generated.resources.settings_share
+import neel.shared.generated.resources.settings_share_body
+import neel.shared.generated.resources.settings_share_button
+import neel.shared.generated.resources.settings_share_note
 import neel.shared.generated.resources.settings_section_app
 import neel.shared.generated.resources.settings_section_you
 import neel.shared.generated.resources.settings_verify
@@ -100,6 +106,8 @@ fun SettingsScreen(
     onBackgroundRelay: (Boolean) -> Unit,
     onVerify: () -> Unit,
     onPanicWipe: () -> Unit,
+    // Android only: sends the installed app (#121). iOS can't share an app, so it's null there.
+    onShareApp: (() -> Unit)?,
     onNicknameChange: (String) -> Unit,
 ) {
     var confirming by remember { mutableStateOf(false) }
@@ -108,6 +116,7 @@ fun SettingsScreen(
     var choosing by remember { mutableStateOf(false) }
     var theming by remember { mutableStateOf(false) }
     var crediting by remember { mutableStateOf(false) }
+    var sharing by remember { mutableStateOf(false) }
     val colors = MaterialTheme.colorScheme
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = 24.dp)) {
         SectionHeader(stringResource(Res.string.settings_section_you), first = true)
@@ -128,7 +137,8 @@ fun SettingsScreen(
             ) { Toggle(backgroundRelay, onBackgroundRelay) }
         }
         SectionHeader(stringResource(Res.string.settings_section_about))
-        SettingRow(Res.drawable.ic_info, Color(0xFF8E8E93), stringResource(Res.string.settings_open_source), null) { crediting = true }
+        if (onShareApp != null) SettingRow(Res.drawable.ic_share, colors.primary, stringResource(Res.string.settings_share), stringResource(Res.string.settings_share_body), last = false) { sharing = true }
+        SettingRow(Res.drawable.ic_info, Color(0xFF8E8E93), stringResource(Res.string.settings_open_source), null, first = onShareApp == null) { crediting = true }
         Spacer(Modifier.height(if (isIos) 34.dp else 24.dp))
         ListRow(
             stringResource(Res.string.settings_panic_wipe),
@@ -140,6 +150,10 @@ fun SettingsScreen(
         ListFooter(stringResource(Res.string.settings_panic_wipe_body) + "\n\n" + stringResource(Res.string.settings_panic_wipe_tip))
     }
     if (crediting) OpenSourceSheet { crediting = false }
+    if (sharing && onShareApp != null) ShareSheet({ sharing = false }) {
+        sharing = false
+        onShareApp()
+    }
     if (editing) NicknameSheet(nickname, { editing = false }) {
         editing = false
         onNicknameChange(it)
@@ -258,6 +272,27 @@ private fun NicknameSheet(nickname: String, onDismiss: () -> Unit, onSave: (Stri
         )
         Spacer(Modifier.size(16.dp))
         PrimaryButton(stringResource(Res.string.settings_save), ::save)
+    }
+}
+
+/** How the other person installs Neel, then Share, which opens the system share sheet (#121). */
+@Composable
+private fun ShareSheet(onDismiss: () -> Unit, onShare: () -> Unit) {
+    Sheet(onDismiss) {
+        Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+            Box(Modifier.size(56.dp).background(MaterialTheme.colorScheme.secondaryContainer, CircleShape), contentAlignment = Alignment.Center) {
+                NeelIcon(Res.drawable.ic_share, MaterialTheme.colorScheme.primary, 30.dp)
+            }
+            Text(stringResource(Res.string.settings_share), Modifier.padding(top = 16.dp), style = MaterialTheme.typography.titleLarge)
+            Text(
+                stringResource(Res.string.settings_share_note),
+                Modifier.padding(top = 8.dp, bottom = 24.dp),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center,
+            )
+        }
+        PrimaryButton(stringResource(Res.string.settings_share_button), onShare)
     }
 }
 
