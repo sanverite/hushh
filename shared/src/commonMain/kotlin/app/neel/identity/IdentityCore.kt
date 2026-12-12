@@ -84,6 +84,9 @@ class IdentityCore(
     /** Handshakes in flight, at most one per Peer. */
     private val handshakes = mutableMapOf<PeerId, Handshake>()
 
+    /** Messages that overtook the handshake completing their session, opened once it is (#132). */
+    private val early = mutableMapOf<PeerId, MutableList<Packet>>()
+
     /** When handshakes started (ours or theirs) and transport messages arrived, for the rate limits. */
     private val handshakeTimes = mutableListOf<Pair<PeerId, Long>>()
     private val messageTimes = mutableListOf<Pair<PeerId, Long>>()
@@ -122,6 +125,7 @@ class IdentityCore(
             val timeout = if (handshake.initiator) INITIATOR_TIMEOUT else RESPONDER_TIMEOUT
             if (now - handshake.startedAt < timeout) continue
             handshakes.remove(peer)
+            early.remove(peer)
             if (handshake.initiator) handshake.target?.let(::sessionFailed)
         }
         for ((fingerprint, pending) in verifications.toList()) {
@@ -499,7 +503,9 @@ class IdentityCore(
         val peer = PeerId(packet.senderId)
         val session = sessions[peer]
         if (session == null) {
-            startHandshake(peer, known.values.firstOrNull { it.fingerprint.peerId == peer }?.fingerprint)
+            // Relays wait a random time, so a message can arrive just before the handshake message completing its session.
+            if (peer in handshakes) early.getOrPut(peer) { mutableListOf() }.let { if (it.size < MAX_EARLY) it += packet }
+            else startHandshake(peer, known.values.firstOrNull { it.fingerprint.peerId == peer }?.fingerprint)
             return null
         }
         if (!allowed(messageTimes, peer, MESSAGE_WINDOW, MESSAGES_PER_PEER, MESSAGES_IN_ALL)) return null
@@ -564,10 +570,12 @@ class IdentityCore(
         sessions[peer] = Session(handshake.noise.split(), remote, now)
         events(IdentityEvent.SessionReady(remote))
         flush(remote)
+        for (packet in early.remove(peer).orEmpty()) decrypt(packet)?.let { events(IdentityEvent.Opened(it)) }
     }
 
     private fun fail(peer: PeerId, handshake: Handshake) {
         handshakes.remove(peer)
+        early.remove(peer)
         handshake.target?.let(::sessionFailed)
     }
 
@@ -625,6 +633,7 @@ class IdentityCore(
         const val INVITES = "invites"
         const val MAX_INVITES = 16
         const val MAX_GROUPS = 64
+        const val MAX_EARLY = 4
         const val KEY_SYNC_EVERY = 60_000L
     }
 }
@@ -636,6 +645,9 @@ sealed interface IdentityEvent {
 
     /** No session with [fingerprint] for now; the outbox tries again later. */
     data class SessionFailed(val fingerprint: Fingerprint) : IdentityEvent
+
+    /** A message that arrived before its session was ready, opened now that it is (#132). */
+    class Opened(val message: Decrypted) : IdentityEvent
 
     /** The person whose code was scanned proved they hold its keys. */
     data class Verified(val fingerprint: Fingerprint) : IdentityEvent
