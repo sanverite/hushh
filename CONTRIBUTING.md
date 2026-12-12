@@ -23,6 +23,7 @@ Read these first:
 3. **Never copy code from bitchat-android.** [bitchat-android](https://github.com/permissionlesstech/bitchat-android) is GPL-3.0, and Neel is Apache-2.0. You may read it to understand the protocol. Code from bitchat iOS ([permissionlesstech/bitchat](https://github.com/permissionlesstech/bitchat)) is public domain and may be reused.
 4. **Stay wire-compatible with bitchat.** If you touch the protocol, check it against the current bitchat iOS source. A mismatch fails silently on real phones.
 5. **Keep design exports current.** If you change `design/neel.figcraft`, run `design/export.sh` and commit the regenerated `design/exports/` in the same commit.
+6. **Credit new libraries.** If you add a library, add it to `openSource` in `shared/src/commonMain/kotlin/app/neel/OpenSource.kt` (with its licence text under `composeResources/files/licences/` if it's a new licence) and to the Thanks list in the README. `OpenSourceTest` fails until you do.
 
 ## Pull requests
 
