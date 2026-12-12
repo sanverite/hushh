@@ -185,10 +185,13 @@ class TestMesh(phones: List<TestPhone>, private val edges: List<Pair<Int, Int>>)
         return phones[i]
     }
 
-    /** Ticks every phone in 10 ms steps for [millis], by default long enough for every scheduled Relay. */
-    fun settle(millis: Long = 1_000) {
-        repeat((millis / 10).toInt()) {
-            now += 10
+    /**
+     * Ticks every phone in [step] ms steps for [millis], by default long enough for every scheduled
+     * Relay. Hours-long waits take 1 s steps: in 10 ms ones they run past runTest's 60 s limit on CI.
+     */
+    fun settle(millis: Long = 1_000, step: Long = 10) {
+        repeat((millis / step).toInt()) {
+            now += step
             for (phone in phones) phone.tick(now)
         }
     }

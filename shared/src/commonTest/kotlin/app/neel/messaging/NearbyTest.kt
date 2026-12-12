@@ -67,7 +67,7 @@ class NearbyTest {
         val mesh = TestMesh(listOf(TestPhone("asha"), TestPhone("bilal")), listOf(0 to 1))
         mesh.phones[1].post("early")
         mesh.settle()
-        mesh.settle(Messaging.NEARBY_FOR - 2_000)
+        mesh.settle(Messaging.NEARBY_FOR - 2_000, step = 1_000)
         mesh.phones[1].post("later")
         mesh.settle(3_000)
         assertEquals(listOf("later"), texts(mesh.phones[0]))
